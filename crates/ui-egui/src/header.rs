@@ -95,7 +95,8 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
             p.line_segment([pos2(r.min.x + 3.0, r.max.y + 2.0), pos2(r.max.x - 3.0, r.max.y + 2.0)], Stroke::new(2.0, t.tab_text_active));
         }
         if resp.clicked() {
-            app.ui.mode = st.mode;
+            // set_mode finishes the transport before a read-only Export preview.
+            app.set_mode(st.mode);
             // Only a different workspace reloads its layout: clicking the stage in use keeps the
             // panels as they are (and so does coming back from Import / Export).
             if let Some(w) = st.workspace
@@ -133,7 +134,7 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
         app.show_panel(crate::dock::PanelKind::Effects);
     }
     if btn(ui, Icon::Bell, "notifications", tl!("Progress"), app).clicked() {
-        app.ui.mode = Mode::Export;
+        app.set_mode(Mode::Export);
     }
     // Quick Export: a popup with File Name & Location, a preset list and Export (Premiere 26)
     let qx = rect.max.x - 14.0 - 4.0 * 38.0; // the fifth button from the right
