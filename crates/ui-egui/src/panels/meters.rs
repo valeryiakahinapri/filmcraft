@@ -224,7 +224,7 @@ mod tests {
         Rect::from_min_size(pos2(100.0, 50.0), vec2(w, h))
     }
 
-    /// The default size in the Editing workspace shows everything, as before.
+    /// A roomy panel (the width the docked meters had before the squeeze) shows everything.
     #[test]
     fn a_roomy_panel_shows_every_part() {
         with_text_size(|size| {
@@ -233,6 +233,21 @@ mod tests {
             assert!(p.unit.is_some());
             assert_eq!(p.names.len(), 2);
             assert_eq!(p.readout.map(|r| r.1), Some(true), "readout with units");
+        });
+    }
+
+    /// The docked default is the squeezed width: no dB scale and no loudness readout, but both
+    /// channels' bars keep a readable width — the last squeeze keeps the pair, never a single
+    /// meter.
+    #[test]
+    fn the_squeezed_default_keeps_both_bars_without_the_scale() {
+        with_text_size(|size| {
+            let p = parts(at(48.0, 400.0), &STEREO, size);
+            assert!(p.scale.is_empty(), "no room for the scale");
+            assert!(p.readout.is_none());
+            let (w, pitch) = bar_pitch(p.area, 2);
+            assert!(w >= 12.0, "each of the two bars stays readable: {w}");
+            assert!(pitch < p.area.width(), "two bars, side by side");
         });
     }
 

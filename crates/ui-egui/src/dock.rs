@@ -6,7 +6,7 @@ use egui::{Align2, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 use serde::{Deserialize, Serialize};
 
 use craft_behavior::dock::SplitSize;
-use craft_behavior::dock::{Action, Floating, Node, StackEntry};
+use craft_behavior::dock::{Action, Floating, Node};
 use craft_behavior::flow::Axis;
 
 use crate::icons::{self, Icon};
@@ -828,10 +828,13 @@ mod legacy {
     }
 }
 
-/// The width of the Tools panel in the built-in workspaces, in points.
-const TOOLS_WIDTH: f32 = 64.0;
-/// The width of the Audio Meters in the built-in workspaces, in points.
-const METERS_WIDTH: f32 = 116.0;
+/// The width of the Tools panel in the built-in workspaces, in points: one column of 32 pt tool
+/// buttons with 8 pt to spare on each side.
+const TOOLS_WIDTH: f32 = 48.0;
+/// The width of the Audio Meters in the built-in workspaces, in points: the squeezed default —
+/// no dB ruler and no loudness readout, but both channels' bars stay wide (the panel drops those
+/// parts itself below these widths; see `panels::meters::parts`).
+const METERS_WIDTH: f32 = 48.0;
 
 /// The default layout of a named workspace.
 pub fn workspace(name: &str) -> Layout {
@@ -851,10 +854,13 @@ fn workspace_root(name: &str) -> Node<PanelKind> {
         )
     };
     match name {
+        // Assemble: the rough cut. The three top panels — the bin, the source group and the
+        // Program monitor — divide the width evenly, and the timeline keeps only the share a
+        // rough cut needs, so the three stay as tall as the window allows.
         "Assembly" => vsplit(
-            Ratio(0.52),
+            Ratio(0.62),
             hsplit(
-                Ratio(0.46),
+                Ratio(1.0 / 3.0),
                 tabs(&[Project, MediaBrowser, Libraries, Info, Effects, Markers, History], 0),
                 hsplit(Ratio(0.5), tabs(&[Source, EffectControls, AudioClipMixer, Metadata], 0), tabs(&[Program], 0)),
             ),
@@ -864,8 +870,8 @@ fn workspace_root(name: &str) -> Node<PanelKind> {
             Ratio(0.79),
             vsplit(
                 Ratio(0.58),
-                hsplit(Ratio(0.42), tabs(&[LumetriScopes, Source, EffectControls], 0), tabs(&[Program], 0)),
-                hsplit(Ratio(0.3), tabs(&[Project, Info, Markers, History], 0), bottom_editing()),
+                hsplit(Ratio(0.42), tabs(&[LumetriScopes, Source, EffectControls, Project, Info, Markers, History], 0), tabs(&[Program], 0)),
+                bottom_editing(),
             ),
             tabs(&[LumetriColor, Effects], 0),
         ),
@@ -873,8 +879,8 @@ fn workspace_root(name: &str) -> Node<PanelKind> {
             Ratio(0.8),
             vsplit(
                 Ratio(0.5),
-                hsplit(Ratio(0.5), tabs(&[Source, EffectControls, AudioClipMixer], 1), tabs(&[Program], 0)),
-                hsplit(Ratio(0.3), tabs(&[Project, MediaBrowser, Info, Markers, History], 0), bottom_editing()),
+                hsplit(Ratio(0.5), tabs(&[Source, EffectControls, AudioClipMixer, Project, MediaBrowser, Info, Markers, History], 1), tabs(&[Program], 0)),
+                bottom_editing(),
             ),
             vsplit(Ratio(0.5), tabs(&[Effects], 0), tabs(&[EssentialGraphics], 0)),
         ),
@@ -882,8 +888,8 @@ fn workspace_root(name: &str) -> Node<PanelKind> {
             Ratio(0.8),
             vsplit(
                 Ratio(0.5),
-                hsplit(Ratio(0.5), tabs(&[AudioTrackMixer, Source, AudioClipMixer, EffectControls], 0), tabs(&[Program], 0)),
-                hsplit(Ratio(0.3), tabs(&[Project, MediaBrowser, Effects, Markers, History], 0), bottom_editing()),
+                hsplit(Ratio(0.5), tabs(&[AudioTrackMixer, Source, AudioClipMixer, EffectControls, Project, MediaBrowser, Effects, Markers, History], 0), tabs(&[Program], 0)),
+                bottom_editing(),
             ),
             tabs(&[EssentialSound, TextToSpeech], 0),
         ),
@@ -894,8 +900,8 @@ fn workspace_root(name: &str) -> Node<PanelKind> {
             Ratio(0.78),
             vsplit(
                 Ratio(0.5),
-                hsplit(Ratio(0.4), tabs(&[Text, Source, EffectControls], 0), tabs(&[Program], 0)),
-                hsplit(Ratio(0.3), tabs(&[Project, MediaBrowser, Libraries], 0), bottom_editing()),
+                hsplit(Ratio(0.4), tabs(&[Text, Source, EffectControls, Project, MediaBrowser, Libraries], 0), tabs(&[Program], 0)),
+                bottom_editing(),
             ),
             tabs(&[EssentialGraphics, Properties], 0),
         ),
@@ -928,16 +934,18 @@ fn workspace_root(name: &str) -> Node<PanelKind> {
             ),
             hsplit(Ratio(0.26), tabs(&[Project, MediaBrowser, Libraries, Info, Effects, Markers, History], 0), bottom_editing()),
         ),
-        // Editing (default), Learning, Review — Premiere 26 factory layout:
-        // top: Source group | Program | Properties; bottom: Project group | Tools | Timeline | Meters.
-        _ => vsplit(
-            Ratio(0.57),
-            hsplit(
-                Ratio(0.72),
-                hsplit(Ratio(0.5), tabs(&[Source, EffectControls, AudioClipMixer, Metadata], 0), tabs(&[Program], 0)),
-                tabs(&[Properties, EssentialGraphics, Text], 0),
+        // Editing (default), Learning, Review — the refine pass: the Effect Controls where
+        // Source was, the Program monitor beside it, and Properties full-height on the right;
+        // the bottom row is the Timeline. The bin and the rest ride as background tabs of the
+        // right column (one click away) instead of a fifth panel, and Source is a menu away.
+        _ => hsplit(
+            Ratio(0.78),
+            vsplit(
+                Ratio(0.57),
+                hsplit(Ratio(0.62), tabs(&[EffectControls, AudioClipMixer, Metadata], 0), tabs(&[Program], 0)),
+                bottom_editing(),
             ),
-            hsplit(Ratio(0.29), tabs(&[Project, MediaBrowser, Libraries, Info, Effects, Markers, History], 0), bottom_editing()),
+            tabs(&[Properties, EssentialGraphics, Text, Project, MediaBrowser, Libraries, Info, Effects, Markers, History], 0),
         ),
     }
 }
@@ -993,7 +1001,10 @@ impl LayoutExt for Layout {
 
     fn open_near(&mut self, panel: PanelKind, near: PanelKind) {
         let docked = Layout::new(self.root.clone(), Vec::new());
-        let anchor = [near, PanelKind::Project, PanelKind::Program]
+        // The Effect Controls stands in for Source where a layout leaves it out (the Editing
+        // workspaces): the panels that used to share Source's group open beside it instead of
+        // falling through to the bin, where they would sit over the Timeline's gutter.
+        let anchor = [near, PanelKind::EffectControls, PanelKind::Project, PanelKind::Program]
             .into_iter()
             .find(|candidate| docked.contains(candidate))
             .or_else(|| docked.panels().first().map(|first| **first));
@@ -1231,6 +1242,7 @@ pub fn placeholder(ui: &mut egui::Ui, rect: Rect, t: &Tokens, text: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use craft_behavior::dock::StackEntry;
 
     #[test]
     fn vertical_workspace_gives_program_the_full_height() {

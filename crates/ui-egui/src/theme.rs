@@ -8,6 +8,58 @@ use std::sync::Arc;
 use egui::{Color32, FontData, FontDefinitions, FontFamily, FontId, Stroke, TextStyle, Visuals};
 use serde::{Deserialize, Serialize};
 
+/// The height of a dock group's tab strip, the craft theme's `size.panel_header`. FilmCraft pins
+/// the craft theme to this value ([`craft_sizes`]) and the dock's card pass measures the card
+/// (the strip plus the body) with it, so the two can never drift apart.
+pub const PANEL_STRIP: f32 = 28.0;
+
+/// The corner radius of a dock panel's card, shared by the craft theme's `radius.panel` pin and
+/// the dock's own card pass, so the theme's frames (floating windows, popups) and FilmCraft's
+/// masked corners draw the same arc. Pronounced, not subtle: FilmCraft's own visual language.
+pub const CARD_RADIUS: f32 = 10.0;
+
+/// FilmCraft's craft-ui theme: the suite's default theme with FilmCraft's own panel colour
+/// pinned over its surfaces — craft-ui frames every group and floating window in
+/// `surface.panel`, which without the pin resolves to the theme's own grey and would not match
+/// the panels' `Tokens::panel_bg` — and with the rounded shape of FilmCraft's visual language.
+/// Rebuilt each frame from the live tokens, so a theme switch applies the next frame.
+pub fn craft_theme(t: &Tokens) -> Arc<craft_theme::ThemeDef> {
+    let mut def = craft_theme::builtins()
+        .iter()
+        .find(|def| def.id.as_str() == craft_theme::SUITE_DEFAULT)
+        .cloned()
+        .unwrap_or_else(|| craft_theme::builtins()[0].clone());
+    let panel = craft_theme::Rgba([t.panel_bg.r(), t.panel_bg.g(), t.panel_bg.b(), 255]);
+    def.pins.dark.colors.insert(craft_theme::ColorToken::SurfacePanel, panel);
+    def.pins.light.colors.insert(craft_theme::ColorToken::SurfacePanel, panel);
+    def.shape = Some(craft_theme::ShapeSeed {
+        radius: Some(craft_theme::RadiusSet {
+            sm: 2.0,
+            control: 4.0,
+            surface: CARD_RADIUS,
+            window: 12.0,
+            panel: CARD_RADIUS,
+            button: 999.0,
+            pill: 999.0,
+        }),
+        radius_offset: None,
+        button_radius: None,
+        edge: None,
+        knob: None,
+        wells: None,
+        grip: None,
+    });
+    Arc::new(def)
+}
+
+/// FilmCraft's craft-ui size pins: the tab strip's height, so the card pass and the theme agree
+/// on where a group's card begins whatever size set resolves.
+pub fn craft_sizes() -> craft_theme::AppSizes {
+    let mut all = std::collections::BTreeMap::new();
+    all.insert("size.panel_header".to_string(), craft_theme::SizeValue::Number(PANEL_STRIP));
+    craft_theme::AppSizes { all, ..Default::default() }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ThemeKind {
     /// Premiere-style darkest (default).

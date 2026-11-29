@@ -59,7 +59,10 @@ impl Stage {
 pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
     let t = app.tokens;
     let p = ui.painter().clone();
-    p.rect_filled(rect, 0.0, t.header_bg);
+    // The header is not a panel: it sits on the app's own background, the seam colour that runs
+    // between the panels, so the bar reads as structure above the docked cards rather than one
+    // more panel crammed against them.
+    p.rect_filled(rect, 0.0, t.app_bg);
     p.line_segment([rect.left_bottom(), rect.right_bottom()], Stroke::new(1.0, Color32::BLACK));
     let drag = ui.interact(rect, egui::Id::unique("header-drag"), Sense::click_and_drag());
     if drag.drag_started_by(egui::PointerButton::Primary) {
@@ -69,7 +72,7 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
         let max = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
         ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(!max));
     }
-    let mut x = rect.min.x + if app.integrated_titlebar { 104.0 } else { 14.0 };
+    let mut x = rect.min.x + if app.integrated_titlebar { 80.0 } else { 14.0 };
     // The hamburger: the menus fold into the button at Home's old spot (the shared, styled,
     // keyboard-accessible popover; see [`crate::menus::menu_popover`]). The Home screen itself is
     // the Import stage next to it.

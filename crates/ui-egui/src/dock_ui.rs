@@ -18,18 +18,24 @@ use craft_ui::docking::{
 };
 use craft_ui::patterns::dock::DockArea;
 use craft_ui::runtime::windows::ResizeEdge;
-use egui::{Rect, Sense, Stroke, StrokeKind, vec2};
+use egui::{Rect, Sense, Stroke, vec2};
 use serde_json::{Value, json};
 
 use crate::dock::{self, LayoutExt as _, PanelKind, SeqAction, SeqTabs};
 use crate::icons::{self, Icon};
 use crate::theme::Tokens;
+use crate::theme::PANEL_STRIP;
 use crate::{FilmcraftApp, panels};
 
 /// Where each panel body was drawn last frame, and on which layer.
 fn bodies_id() -> egui::Id {
     egui::Id::unique("filmcraft-dock-bodies")
 }
+
+/// One panel body drawn this pass: its panel, its rect, the layer it was painted on, the viewport
+/// that pass belongs to, and the colour that surrounds its group's card — the dock background
+/// (the seam colour) for a docked group, the panel colour for a floating window's.
+type BodyAt = (PanelKind, Rect, egui::LayerId, egui::ViewportId, egui::Color32);
 
 /// The dock area's gesture sources of the last pass, as automation elements.
 fn sources_id() -> egui::Id {
@@ -353,15 +359,15 @@ impl FilmcraftApp {
         if !ctx.content_rect().contains(pos) {
             return false;
         }
-        let Some(bodies) = ctx.data(|data| data.get_temp::<Vec<(PanelKind, Rect, egui::LayerId)>>(bodies_id())) else { return true };
-        let Some((_, _, timeline)) = bodies.iter().find(|(panel, rect, _)| *panel == PanelKind::Timeline && rect.contains(pos)) else { return false };
+        let Some(bodies) = ctx.data(|data| data.get_temp::<Vec<BodyAt>>(bodies_id())) else { return true };
+        let Some((_, _, timeline, _, _)) = bodies.iter().find(|(panel, rect, _, _, _)| *panel == PanelKind::Timeline && rect.contains(pos)) else { return false };
         let layers = ctx.memory(|memory| memory.layer_ids().collect::<Vec<_>>());
         let rank = |layer: &egui::LayerId| layers.iter().position(|other| other == layer);
         let hits = ctx.data(|data| data.get_temp::<Vec<DockHit>>(sources_id())).unwrap_or_default();
         // A body drawn last frame on a layer above the Timeline's, of a panel that still floats: its
         // window covers `pos` from its grip down to the bottom of its body. A window closed or
         // docked since covers nothing.
-        !bodies.iter().any(|(panel, rect, layer)| {
+        !bodies.iter().any(|(panel, rect, layer, _, _)| {
             if *panel == PanelKind::Timeline || layer == timeline || rank(layer) <= rank(timeline) {
                 return false;
             }
@@ -445,6 +451,7 @@ impl FilmcraftApp {
         child.set_clip_rect(body.intersect(ui.clip_rect()));
         // One request per bring-forward: a later pass does not take the stacking back.
         let focus = self.dock_focus.take();
+        let focused = self.ui.focused;
         let mut panels = FilmPanels {
             app: self,
             seqs,
@@ -466,6 +473,12 @@ impl FilmcraftApp {
             area = area.focus(panel);
         }
         let output = area.show(&mut child);
+        // Every group's card (its tab strip plus the body below) gets its corners back once
+        // craft-ui has framed it square: the pass masks the square corners to the colour
+        // surrounding the card and draws one rounded outline, in the focus colour where the
+        // focused panel sits. This pass's bodies are this viewport's, so a native window's
+        // cards round in its own pass, at its own coordinates.
+        paint_rounded_cards(&ctx, &panels.bodies, &t, focused);
         let FilmPanels { seq_actions, mut menu, seq_menu_viewport, bodies, pressed, .. } = panels;
         self.dock_specs = specs;
         ctx.data_mut(|data| data.insert_temp(bodies_id(), bodies));
@@ -645,7 +658,7 @@ struct FilmPanels<'a> {
     menu: Option<(PanelKind, egui::Pos2, egui::ViewportId)>,
     /// The viewport of the Timeline header whose sequence tab menu was opened this pass.
     seq_menu_viewport: egui::ViewportId,
-    bodies: Vec<(PanelKind, Rect, egui::LayerId)>,
+    bodies: Vec<BodyAt>,
     /// The floating OS windows whose ≡ menu was drawn this pass.
     menu_windows: Vec<egui::ViewportId>,
     /// The panel whose body a pointer press landed in this pass.
@@ -678,13 +691,20 @@ impl DockPanels<PanelKind> for FilmPanels<'_> {
         }
         // Every panel sits on FilmCraft's own panel background in each theme (`Tokens::panel_bg`,
         // the dock background production gave its bodies), under the panel's content; the dock's
-        // frame, tabs and header around it stay the dock's.
+        // frame, tabs and header around it stay the dock's. Square: the card pass rounds the
+        // strip and the body together, and a radius here would leave a backing-coloured band
+        // inside the corners that pass does not reach.
         ui.painter().rect_filled(rect.union(cx.rect), 0.0, t.panel_bg);
         self.block_native(ui);
-        self.bodies.push((*panel, rect, ui.layer_id()));
+        // What surrounds the card: the dock background for a docked group, the floating
+        // background for a window's — in-window floats draw on their own `Order::Middle` layer,
+        // and a native window's bodies draw in that viewport's own pass.
+        let viewport = ui.ctx().viewport_id();
+        let floating = viewport != egui::ViewportId::ROOT || ui.layer_id().order == egui::Order::Middle;
+        let surround = if floating { t.panel_bg } else { t.app_bg };
+        self.bodies.push((*panel, rect, ui.layer_id(), viewport, surround));
         // A panel in its own OS window draws in that window's coordinates: its automation
         // elements carry the window so they are not matched against main-window points.
-        let viewport = ui.ctx().viewport_id();
         if viewport != egui::ViewportId::ROOT && !self.menu_windows.contains(&viewport) {
             self.menu_windows.push(viewport);
             panels::panel_menu_area(self.app, ui);
@@ -709,12 +729,11 @@ impl DockPanels<PanelKind> for FilmPanels<'_> {
             self.app.finish_ime_window(ui.ctx());
         }
         self.app.auto.viewport = egui::ViewportId::ROOT;
-        // The body fills its frame; allocating it lets a floated panel take its full size.
+        // The body fills its frame; allocating it lets a floated panel take its full size. Its
+        // card outline and focus ring are drawn by [`paint_rounded_cards`] once the whole dock
+        // area has rendered, so they sit above the group frame craft-ui draws around the strip
+        // and the body together.
         ui.allocate_rect(rect, Sense::hover());
-        // Painted after the body so child backgrounds cannot hide the focus outline (#1075).
-        if self.app.ui.focused == *panel {
-            ui.painter().rect_stroke(rect, 0.0, Stroke::new(1.0, t.focus), StrokeKind::Inside);
-        }
     }
 
     /// The Timeline's sequence tabs while the Timeline is shown, then the ≡ panel menu of the
@@ -778,6 +797,82 @@ fn tab_group(layout: &Layout<PanelKind>, panel: PanelKind) -> Option<Vec<PanelKi
         }
     }
     layout.root.as_ref().and_then(|root| find(root, panel))
+}
+
+/// Corner radius of a docked panel's card: the tab strip and body craft-ui frames as one
+/// rectangle. At most half the card's narrower side, so a degenerately small group stays a plain
+/// rectangle instead of turning into a pill. Pronounced on purpose — FilmCraft's own visual
+/// language, and the reason the craft theme's own `radius.panel` is pinned to the same value.
+const CARD_RADIUS: f32 = 10.0;
+
+/// Quarter-arc segments per rounded corner. The outline passes through the same sample points
+/// the corner masks stop at, so any finer only smooths the polyline both share.
+const ARC_STEPS: usize = 5;
+
+/// Rounds every group card drawn in this viewport's pass: the square corners craft-ui framed
+/// are masked back to the colour surrounding the card and the outline and the focused panel's
+/// ring follow the same arc. The strip is the tab strip's height (the card is the strip plus the
+/// body below it); each body carries the layer it was painted on and that surrounding colour,
+/// so a floating group is rounded on its own layer against the floating background, below the
+/// window chrome above it.
+fn paint_rounded_cards(ctx: &egui::Context, bodies: &[BodyAt], t: &Tokens, focused: PanelKind) {
+    for (panel, rect, layer, _viewport, surround) in bodies {
+        let card = Rect::from_min_max(egui::pos2(rect.min.x, rect.min.y - PANEL_STRIP), rect.max);
+        if !card.is_finite() || card.width() < 2.0 || card.height() < 2.0 {
+            continue;
+        }
+        let radius = CARD_RADIUS.min(card.width() * 0.5).min(card.height() * 0.5);
+        if radius < 1.0 {
+            continue;
+        }
+        let painter = ctx.layer_painter(*layer);
+        // The corner masks: what the square frame drew outside the rounded card — the group
+        // outline's corner and any content hugging it — goes back to the background.
+        for (corner, ix, iy) in
+            [(card.min, 1.0, 1.0), (egui::pos2(card.max.x, card.min.y), -1.0, 1.0), (card.max, -1.0, -1.0), (egui::pos2(card.min.x, card.max.y), 1.0, -1.0)]
+        {
+            let arc = quarter_arc(corner, ix, iy, radius);
+            for pair in arc.windows(2) {
+                painter.add(egui::Shape::convex_polygon(vec![corner, pair[0], pair[1]], *surround, egui::Stroke::NONE));
+            }
+        }
+        // One outline for the card: the focus ring where craft-ui's own accent already points,
+        // the separator colour everywhere else.
+        let stroke = Stroke::new(1.0, if *panel == focused { t.focus } else { t.separator });
+        painter.add(egui::Shape::closed_line(rounded_outline(card, radius), stroke));
+    }
+}
+
+/// `ARC_STEPS + 1` points along the quarter arc of `radius` at `corner`, whose inward
+/// direction is `(ix, iy)`: from the tangent point on the horizontal edge to the one on the
+/// vertical edge, bulging toward the corner.
+fn quarter_arc(corner: egui::Pos2, ix: f32, iy: f32, radius: f32) -> Vec<egui::Pos2> {
+    let center = corner + vec2(ix * radius, iy * radius);
+    let toward_horizontal = vec2(0.0, -iy);
+    let toward_vertical = vec2(-ix, 0.0);
+    (0..=ARC_STEPS)
+        .map(|step| {
+            let theta = step as f32 * std::f32::consts::FRAC_PI_2 / ARC_STEPS as f32;
+            let (sin, cos) = theta.sin_cos();
+            center + radius * (toward_horizontal * cos + toward_vertical * sin)
+        })
+        .collect()
+}
+
+/// The rounded card's outline, clockwise from the top edge's left end: straight sides joined by
+/// the corner arcs — the same arcs the corner masks are cut to.
+fn rounded_outline(card: Rect, radius: f32) -> Vec<egui::Pos2> {
+    let top_left = quarter_arc(card.min, 1.0, 1.0, radius);
+    let top_right = quarter_arc(egui::pos2(card.max.x, card.min.y), -1.0, 1.0, radius);
+    let bottom_right = quarter_arc(card.max, -1.0, -1.0, radius);
+    let bottom_left = quarter_arc(egui::pos2(card.min.x, card.max.y), 1.0, -1.0, radius);
+    let mut points = Vec::with_capacity(4 * (ARC_STEPS + 2));
+    points.push(top_left[0]);
+    points.extend_from_slice(&top_right);
+    points.extend(bottom_right.iter().rev());
+    points.extend_from_slice(&bottom_left);
+    points.extend(top_left.iter().rev());
+    points
 }
 
 #[cfg(test)]

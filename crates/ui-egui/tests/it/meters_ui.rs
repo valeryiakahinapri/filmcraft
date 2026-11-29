@@ -92,12 +92,20 @@ impl Driver {
     }
 }
 
-/// As the panel narrows the loudness readout goes and then the dB scale, while the bars stay; at
-/// the default width it shows all of them, the scale every 3 dB.
+/// At the squeezed default width there is no readout and no dB scale, but both channels' bars
+/// stay; a roomy panel still shows all of them, the scale every 3 dB, and narrowing a roomy
+/// panel drops the readout and then the scale the same way.
 #[test]
 fn a_narrow_meter_panel_drops_the_readout_and_then_the_scale() {
     let mut d = Driver::demo();
-    assert!(d.element("audioMeters.loudness").is_some(), "the readout at the default width");
+    assert!(d.element("audioMeters.loudness").is_none(), "no readout at the squeezed default");
+    assert!(d.element("audioMeters.scale").is_none(), "no scale at the squeezed default");
+    for name in ["L", "R"] {
+        let bar = d.element(&format!("audioMeters.channel.{name}")).unwrap();
+        assert!(bar["rect"][2].as_f64().unwrap() >= 5.0, "the {name} bar stays readable: {bar}");
+    }
+    d.meters_width(116.0);
+    assert!(d.element("audioMeters.loudness").is_some(), "the readout when roomy");
     assert_eq!(d.label("audioMeters.scale").split(' ').count(), 20, "0 to -57 every 3 dB");
     d.meters_width(60.0);
     assert!(d.element("audioMeters.loudness").is_none(), "no room for the readout");
