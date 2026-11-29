@@ -11,6 +11,7 @@ use craft_update::stack_dialogs::{CheckChoice, UpdateCheckDialog};
 #[cfg(not(target_arch = "wasm32"))]
 use craft_update::updater::{Action, Status, Updater};
 
+#[cfg_attr(target_arch = "wasm32", derive(Default))]
 pub(crate) struct Runtime {
     #[cfg(not(target_arch = "wasm32"))]
     updater: Updater,
@@ -31,6 +32,9 @@ pub(crate) struct Runtime {
     pub(crate) manual_window_open: bool,
 }
 
+/// The native runtime's fields have constructors of their own; on wasm they are all cfg'd out
+/// and the derive above covers what is left.
+#[cfg(not(target_arch = "wasm32"))]
 impl Default for Runtime {
     fn default() -> Self {
         Self {

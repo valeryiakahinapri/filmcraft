@@ -8,10 +8,10 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::{JsFuture, future_to_promise};
 
+use crate::cloud_rules::{self, AssetShape, Invalid, ProxyShape};
+
 const DEFAULT_BASE_URL: &str = "http://127.0.0.1:8766";
 const ASSETS_PATH: &str = "/api/v1/assets";
-/// Matches the server's per-upload cap, applied to manifest entries here as a sanity bound.
-const MAX_ASSET_BYTES: u64 = 8 << 30;
 /// Matches the server's manifest cap; JSON responses above it are refused before parsing.
 const MAX_MANIFEST_BYTES: usize = 16 << 20;
 
@@ -142,43 +142,34 @@ async fn list_assets() -> Result<Vec<Asset>, JsValue> {
     let value = response_value(response).await?;
     let assets: Vec<Asset> = serde_json::from_value(value).map_err(|error| js_error(&format!("invalid cloud asset list: {error}")))?;
     // The configured origin's manifest is untrusted input: bound it before its etags reach OPFS
-    // paths (`proxy_file_name`) or its sizes reach import decisions.
+    // paths (`proxy_file_name`) or its sizes reach import decisions. The shapes are the pure
+    // rules in `cloud_rules`, tested natively.
     for asset in &assets {
         validate_asset(asset)?;
     }
     Ok(assets)
 }
 
-/// Validate one manifest entry against the same shapes the server enforces.
+/// Validate one manifest entry through the shared [`cloud_rules`] shapes.
 fn validate_asset(asset: &Asset) -> Result<(), JsValue> {
-    validate_id(&asset.id)?;
-    if !valid_asset_name(&asset.source.name) || !valid_etag(&asset.source.etag) || asset.source.size > MAX_ASSET_BYTES {
-        return Err(js_error("cloud asset list contains invalid source metadata"));
+    let shape = AssetShape {
+        id: asset.id.clone(),
+        source_name: asset.source.name.clone(),
+        source_size: asset.source.size,
+        source_etag: asset.source.etag.clone(),
+        proxy: asset.proxy.as_ref().map(|proxy| ProxyShape {
+            name: proxy.name.clone(),
+            size: proxy.size,
+            etag: proxy.etag.clone(),
+            source_etag: proxy.source_etag.clone(),
+        }),
+    };
+    match cloud_rules::validate_asset(&shape) {
+        Ok(()) => Ok(()),
+        Err(Invalid::Id) => Err(js_error("cloud asset list contains an invalid asset id")),
+        Err(Invalid::Source) => Err(js_error("cloud asset list contains invalid source metadata")),
+        Err(Invalid::Proxy) => Err(js_error("cloud asset list contains invalid proxy metadata")),
     }
-    if let Some(proxy) = &asset.proxy {
-        if !valid_asset_name(&proxy.name)
-            || !valid_etag(&proxy.etag)
-            || proxy.size > MAX_ASSET_BYTES
-            || proxy.source_etag.as_deref().is_some_and(|etag| !valid_etag(etag))
-        {
-            return Err(js_error("cloud asset list contains invalid proxy metadata"));
-        }
-    }
-    Ok(())
-}
-
-/// The server's `safe_asset_name` shape: 1-255 characters, no separators or control characters.
-fn valid_asset_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 255
-        && name != "."
-        && name != ".."
-        && !name.chars().any(|character| character == '/' || character == '\\' || character.is_control())
-}
-
-/// `sha256-<64 ascii hex>`, like the server's manifest validation.
-fn valid_etag(etag: &str) -> bool {
-    etag.strip_prefix("sha256-").is_some_and(|digest| digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit()))
 }
 
 async fn import_asset(id: &str, options: &JsValue) -> Result<JsValue, JsValue> {
@@ -204,10 +195,14 @@ async fn import_asset(id: &str, options: &JsValue) -> Result<JsValue, JsValue> {
 
     let mut proxy_attached = false;
     let mut proxy_path = None;
-    if use_proxy && asset.proxy.as_ref().is_some_and(|proxy| proxy.source_etag.as_deref() == Some(&asset.source.etag)) {
+    if use_proxy && asset.proxy.as_ref().is_some_and(|proxy| cloud_rules::proxy_is_current(proxy.source_etag.as_deref(), &asset.source.etag)) {
         let (_, proxy_file, _) = cache_proxy_for_source(id, Some(&asset.source.etag)).await?;
         let name = proxy_file.name();
+        let size = proxy_file.size() as u64;
         let path = crate::fs::register_blob(&name, proxy_file.into());
+        // The proxy plays from the local cache: prefetch its container index exactly as a
+        // dropped file's import does, so the first playback reads do not stall on cold chunks.
+        crate::import::prewarm(&path, size).await;
         proxy_path = Some(path.clone());
         let attach =
             crate::import::on_ui(move |web, _| web.app.session.execute("media.attachProxies", json!({"item": item, "path": path})).map_err(|e| e.to_string()))
@@ -237,7 +232,7 @@ async fn cache_proxy_for_source(id: &str, expected_source_etag: Option<&str>) ->
     let proxy = asset
         .proxy
         .as_ref()
-        .filter(|proxy| proxy.source_etag.as_deref() == Some(&asset.source.etag))
+        .filter(|proxy| cloud_rules::proxy_is_current(proxy.source_etag.as_deref(), &asset.source.etag))
         .ok_or_else(|| js_error("cloud asset has no current proxy"))?;
     let name = proxy_file_name(&asset);
     let cached = crate::opfs::files_in("cloud-proxies").await;
@@ -329,7 +324,7 @@ fn random_id() -> Result<String, JsValue> {
 }
 
 fn validate_id(id: &str) -> Result<(), JsValue> {
-    if id.is_empty() || id.len() > 96 || !id.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')) {
+    if !cloud_rules::valid_id(id) {
         return Err(js_error("asset id must contain 1–96 ASCII letters, digits, hyphens, or underscores"));
     }
     Ok(())
@@ -340,17 +335,12 @@ fn validate_id(id: &str) -> Result<(), JsValue> {
 /// not loopback.
 fn is_loopback_origin(origin: &str) -> bool {
     let Ok(url) = web_sys::Url::new(origin) else { return false };
-    let host = url.hostname();
-    matches!(host.as_str(), "localhost" | "127.0.0.1" | "::1" | "[::1]") || host.starts_with("127.")
+    cloud_rules::is_loopback_host(&url.hostname())
 }
 
 fn proxy_file_name(asset: &Asset) -> String {
     let Some(proxy) = &asset.proxy else { return String::new() };
-    let source = asset.source.etag.strip_prefix("sha256-").unwrap_or("unknown");
-    let proxy_version = proxy.etag.strip_prefix("sha256-").unwrap_or("unknown");
-    let extension: String = proxy.name.rsplit_once('.').map(|(_, ext)| ext).unwrap_or("media").chars().filter(char::is_ascii_alphanumeric).take(16).collect();
-    let extension = if extension.is_empty() { "media".to_string() } else { extension };
-    format!("{}-{source}-{proxy_version}.{extension}", asset.id)
+    cloud_rules::proxy_file_name(&asset.id, &asset.source.etag, &proxy.etag, &proxy.name)
 }
 
 fn js_to_json(value: &JsValue) -> Result<Value, JsValue> {

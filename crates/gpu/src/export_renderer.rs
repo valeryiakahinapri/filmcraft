@@ -13,6 +13,7 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::{GpuCompositor, prepare_with};
+#[cfg(not(target_arch = "wasm32"))]
 use filmcraft_project::{ItemId, Project};
 #[cfg(not(target_arch = "wasm32"))]
 use filmcraft_render::plan::{DeviceCaps, FramePlan, plan_frame};
@@ -221,7 +222,7 @@ impl ExportRenderer {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
-    use crate::{f16_to_f32, f32_to_f16, prepare};
+    use crate::{f16_to_f32, f32_to_f16};
     use filmcraft_export::FrameRenderer;
     use filmcraft_media::generators::GeneratorSource;
     use filmcraft_media::{Generator, MediaSource};

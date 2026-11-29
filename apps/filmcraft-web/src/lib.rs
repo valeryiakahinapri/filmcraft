@@ -22,6 +22,7 @@ pub mod api;
 pub mod audio;
 pub mod bridge;
 pub mod cloud;
+mod cloud_rules;
 pub mod download_pacing;
 pub mod fs;
 pub mod host;

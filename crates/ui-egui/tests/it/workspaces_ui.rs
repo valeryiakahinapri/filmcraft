@@ -47,7 +47,6 @@ impl Driver {
         self.frames(3);
     }
 
-
     /// Replace the text of the field `id`.
     fn retype(&mut self, id: &str, text: &str) {
         self.click(id);

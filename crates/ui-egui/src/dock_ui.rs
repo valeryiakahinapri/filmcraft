@@ -23,8 +23,8 @@ use serde_json::{Value, json};
 
 use crate::dock::{self, LayoutExt as _, PanelKind, SeqAction, SeqTabs};
 use crate::icons::{self, Icon};
-use crate::theme::Tokens;
 use crate::theme::PANEL_STRIP;
+use crate::theme::Tokens;
 use crate::{FilmcraftApp, panels};
 
 /// Where each panel body was drawn last frame, and on which layer.
@@ -360,7 +360,9 @@ impl FilmcraftApp {
             return false;
         }
         let Some(bodies) = ctx.data(|data| data.get_temp::<Vec<BodyAt>>(bodies_id())) else { return true };
-        let Some((_, _, timeline, _, _)) = bodies.iter().find(|(panel, rect, _, _, _)| *panel == PanelKind::Timeline && rect.contains(pos)) else { return false };
+        let Some((_, _, timeline, _, _)) = bodies.iter().find(|(panel, rect, _, _, _)| *panel == PanelKind::Timeline && rect.contains(pos)) else {
+            return false;
+        };
         let layers = ctx.memory(|memory| memory.layer_ids().collect::<Vec<_>>());
         let rank = |layer: &egui::LayerId| layers.iter().position(|other| other == layer);
         let hits = ctx.data(|data| data.get_temp::<Vec<DockHit>>(sources_id())).unwrap_or_default();

@@ -276,10 +276,10 @@ impl FilmCraftBridge {
         if !params.is_object() {
             return Err(js_error("export parameters must be an object"));
         }
-        if let Some(path) = params.get("path").and_then(Value::as_str).map(str::to_owned) {
-            if !path.starts_with(&format!("{}/", self.prefix)) {
-                params["path"] = json!(self.virtual_path(&path)?);
-            }
+        if let Some(path) = params.get("path").and_then(Value::as_str).map(str::to_owned)
+            && !path.starts_with(&format!("{}/", self.prefix))
+        {
+            params["path"] = json!(self.virtual_path(&path)?);
         }
         let result = self.execute_value("file.exportMedia", params).await?;
         to_js(&result)

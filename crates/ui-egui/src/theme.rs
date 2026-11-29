@@ -24,24 +24,13 @@ pub const CARD_RADIUS: f32 = 10.0;
 /// the panels' `Tokens::panel_bg` — and with the rounded shape of FilmCraft's visual language.
 /// Rebuilt each frame from the live tokens, so a theme switch applies the next frame.
 pub fn craft_theme(t: &Tokens) -> Arc<craft_theme::ThemeDef> {
-    let mut def = craft_theme::builtins()
-        .iter()
-        .find(|def| def.id.as_str() == craft_theme::SUITE_DEFAULT)
-        .cloned()
-        .unwrap_or_else(|| craft_theme::builtins()[0].clone());
+    let mut def =
+        craft_theme::builtins().iter().find(|def| def.id.as_str() == craft_theme::SUITE_DEFAULT).cloned().unwrap_or_else(|| craft_theme::builtins()[0].clone());
     let panel = craft_theme::Rgba([t.panel_bg.r(), t.panel_bg.g(), t.panel_bg.b(), 255]);
     def.pins.dark.colors.insert(craft_theme::ColorToken::SurfacePanel, panel);
     def.pins.light.colors.insert(craft_theme::ColorToken::SurfacePanel, panel);
     def.shape = Some(craft_theme::ShapeSeed {
-        radius: Some(craft_theme::RadiusSet {
-            sm: 2.0,
-            control: 4.0,
-            surface: CARD_RADIUS,
-            window: 12.0,
-            panel: CARD_RADIUS,
-            button: 999.0,
-            pill: 999.0,
-        }),
+        radius: Some(craft_theme::RadiusSet { sm: 2.0, control: 4.0, surface: CARD_RADIUS, window: 12.0, panel: CARD_RADIUS, button: 999.0, pill: 999.0 }),
         radius_offset: None,
         button_radius: None,
         edge: None,

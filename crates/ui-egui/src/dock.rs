@@ -605,7 +605,7 @@ mod workspace_compat {
     /// offset or a scale when only `monitor_size` was available.
     fn old_native(window: &Value) -> Option<Value> {
         let [x, y, w, h]: [f32; 4] = serde_json::from_value(window.get("native")?.clone()).ok()?;
-        if ![x, y, w, h].iter().all(|v| v.is_finite()) || !(w > 0.0 && h > 0.0) {
+        if !([x, y, w, h].iter().all(|v| v.is_finite()) && w > 0.0 && h > 0.0) {
             return None;
         }
         let monitor: Option<OldMonitor> = serde_json::from_value(window["monitor"].clone()).ok();
@@ -888,7 +888,11 @@ fn workspace_root(name: &str) -> Node<PanelKind> {
             Ratio(0.8),
             vsplit(
                 Ratio(0.5),
-                hsplit(Ratio(0.5), tabs(&[AudioTrackMixer, Source, AudioClipMixer, EffectControls, Project, MediaBrowser, Effects, Markers, History], 0), tabs(&[Program], 0)),
+                hsplit(
+                    Ratio(0.5),
+                    tabs(&[AudioTrackMixer, Source, AudioClipMixer, EffectControls, Project, MediaBrowser, Effects, Markers, History], 0),
+                    tabs(&[Program], 0),
+                ),
                 bottom_editing(),
             ),
             tabs(&[EssentialSound, TextToSpeech], 0),
@@ -940,11 +944,7 @@ fn workspace_root(name: &str) -> Node<PanelKind> {
         // right column (one click away) instead of a fifth panel, and Source is a menu away.
         _ => hsplit(
             Ratio(0.78),
-            vsplit(
-                Ratio(0.57),
-                hsplit(Ratio(0.62), tabs(&[EffectControls, AudioClipMixer, Metadata], 0), tabs(&[Program], 0)),
-                bottom_editing(),
-            ),
+            vsplit(Ratio(0.57), hsplit(Ratio(0.62), tabs(&[EffectControls, AudioClipMixer, Metadata], 0), tabs(&[Program], 0)), bottom_editing()),
             tabs(&[Properties, EssentialGraphics, Text, Project, MediaBrowser, Libraries, Info, Effects, Markers, History], 0),
         ),
     }

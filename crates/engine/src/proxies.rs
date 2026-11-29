@@ -561,7 +561,9 @@ fn copy_for_ingest(s: &mut Session, item: ItemId, path: &str, dir: &Path) -> Res
         }
     };
     let copied = std::io::copy(&mut input, &mut output).and_then(|_| output.set_permissions(input.metadata()?.permissions()));
-    drop(output);
+    // Sync before the identity re-read below compares the copy's bytes: the write must be out of
+    // the File's buffers (and a plain `drop` does not do that on wasm).
+    let copied = copied.and_then(|_| output.sync_all());
     let out_s = out.to_string_lossy().into_owned();
     let linked = copied.map_err(|e| EngineError::Other(format!("copying {path}: {e}"))).and_then(|_| {
         let a = crate::relink::identity_of(&*s.services, path).map_err(|e| EngineError::Other(e.to_string()))?;
