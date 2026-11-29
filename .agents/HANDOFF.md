@@ -8,6 +8,31 @@ guidance.
 
 ## Published state
 
+- **This round (2026-11-29): the pinned v0.21.0 rebase and the style/layout feedback.** `main`
+  merges upstream release tag `v0.21.0` (the operating rule — release tags only, never a
+  nightly or a random master commit — is in CONTEXT.md and the wasm-toolchain skill) and keeps
+  the fork's additions: the wasm export gating, the codec probing, the workspace switch on a
+  stage click, `ui.layout.*`, and the `LayoutPreset` ported to the new dock API (`Floating`
+  now carries id/column/rect(Rect)/native/edge; the preset converts at its serde boundary).
+  The merge cleared all 16 pre-existing upstream-drift test failures; the full it suite is
+  green (883 passed, 9 shot-only ignored).
+- The style feedback round on top: the header sits on the seam colour (not a panel) with the
+  macOS traffic-light inset at 80 pt so the stage switch starts at the left edge; the rounded
+  dock cards are ported back onto the new `DockArea` API at a pronounced 10 pt, and the craft
+  theme itself is FilmCraft's own — `RootEnv` installs a library theme pinning
+  `surface.panel/background/chrome/canvas` to `Tokens::panel_bg` (craft-ui's own grey never
+  matched) with the same radii, and pins `size.panel_header` so the strip the card pass
+  measures cannot drift (`theme::craft_theme`/`craft_sizes`, tested in
+  `theme::craft_theme_tests`); Tools and the Audio Meters dock at 48 pt (the meters drop their
+  ruler and readout there but keep both channels' bars); the layouts lean out — Assemble
+  divides its three top panels evenly with a shorter timeline, the Editing family is
+  Effect Controls | Program with the bin full-height right (its neighbours as background tabs,
+  Source a menu away, `open_near` falls back to Effect Controls), and Colour/Effects/Audio/
+  Captions lose the bottom-left bin the same way. The cloud import prewarms its proxy
+  (`import::prewarm`) and the manifest rules run natively (`cloud_rules.rs`,
+  `tests/it/cloud_rules.rs` — which caught `127.0.0.1.example.com` passing as loopback).
+  Snapshots: `download/stages-v021/{edit,assemble,import}.png` (pixel-verified: seam header,
+  panel-coloured strips, corner masks, even thirds).
 - Everything is pushed. `origin/main` carries the recovery round, the workflow-stage redesign
   and their fixes; the tag `build-20261126-<sha>` at the tip triggers
   `.github/workflows/artifacts.yml`, which publishes the unsigned macOS universal DMG (ad-hoc

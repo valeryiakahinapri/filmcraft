@@ -27,8 +27,18 @@ pub fn craft_theme(t: &Tokens) -> Arc<craft_theme::ThemeDef> {
     let mut def =
         craft_theme::builtins().iter().find(|def| def.id.as_str() == craft_theme::SUITE_DEFAULT).cloned().unwrap_or_else(|| craft_theme::builtins()[0].clone());
     let panel = craft_theme::Rgba([t.panel_bg.r(), t.panel_bg.g(), t.panel_bg.b(), 255]);
-    def.pins.dark.colors.insert(craft_theme::ColorToken::SurfacePanel, panel);
-    def.pins.light.colors.insert(craft_theme::ColorToken::SurfacePanel, panel);
+    for token in [
+        craft_theme::ColorToken::SurfacePanel,
+        // the dock's tab strips and group bands: craft-ui paints them from the theme's own
+        // surfaces; every one of them becomes FilmCraft's panel colour so the strips, the bands
+        // and the bodies read as one card
+        craft_theme::ColorToken::SurfaceBackground,
+        craft_theme::ColorToken::SurfaceChrome,
+        craft_theme::ColorToken::SurfaceCanvas,
+    ] {
+        def.pins.dark.colors.insert(token, panel);
+        def.pins.light.colors.insert(token, panel);
+    }
     def.shape = Some(craft_theme::ShapeSeed {
         radius: Some(craft_theme::RadiusSet { sm: 2.0, control: 4.0, surface: CARD_RADIUS, window: 12.0, panel: CARD_RADIUS, button: 999.0, pill: 999.0 }),
         radius_offset: None,
@@ -775,5 +785,41 @@ mod tests {
                 assert!(defs.families.values().flatten().all(|name| !name.starts_with("craft:")));
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod craft_theme_tests {
+    use super::*;
+
+    /// The craft theme FilmCraft installs is its own: every surface the dock's frames paint from
+    /// carries the app's panel colour, whatever the app theme, and the shape is the pronounced
+    /// rounded set the dock's card pass draws to.
+    #[test]
+    fn the_craft_theme_is_filmcrafts_own() {
+        for kind in [ThemeKind::Dark, ThemeKind::Medium, ThemeKind::Light] {
+            let t = Tokens::for_kind(kind);
+            let panel = craft_theme::Rgba([t.panel_bg.r(), t.panel_bg.g(), t.panel_bg.b(), 255]);
+            let def = craft_theme(&t);
+            let appearance = craft_theme::Appearance {
+                mode: craft_theme::Mode::Dark,
+                contrast: craft_theme::Contrast::Standard,
+                size: craft_theme::Size::default(),
+                text_size: craft_theme::TextSize::default(),
+                reduced_motion: false,
+            };
+            let tokens = &craft_theme::resolve(&def, appearance, None).tokens;
+            for token in [
+                craft_theme::ColorToken::SurfacePanel,
+                craft_theme::ColorToken::SurfaceBackground,
+                craft_theme::ColorToken::SurfaceChrome,
+                craft_theme::ColorToken::SurfaceCanvas,
+            ] {
+                assert_eq!(tokens.color(token), panel, "{kind:?} {token:?}");
+            }
+            assert_eq!(tokens.shape.radius.panel, CARD_RADIUS, "{kind:?}");
+            assert_eq!(tokens.shape.radius.surface, CARD_RADIUS, "{kind:?}");
+            assert_eq!(tokens.shape.radius.window, 12.0, "{kind:?}");
+        }
     }
 }

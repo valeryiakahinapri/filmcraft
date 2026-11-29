@@ -370,6 +370,7 @@ fn the_workflow_stages_switch_modes_and_workspaces() {
     d.frames(2);
     assert_eq!(d.app().ui.mode, Mode::Edit);
     assert_eq!(d.workspace(), "Assembly", "Assemble is the Assembly layout");
+    d.snapshot("stages-assemble");
 
     d.click("header.stage.overlay");
     d.frames(2);
