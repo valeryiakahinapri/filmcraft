@@ -939,13 +939,14 @@ fn workspace_root(name: &str) -> Node<PanelKind> {
             hsplit(Ratio(0.26), tabs(&[Project, MediaBrowser, Libraries, Info, Effects, Markers, History], 0), bottom_editing()),
         ),
         // Editing (default), Learning, Review — the refine pass: the Effect Controls where
-        // Source was, the Program monitor beside it, and Properties full-height on the right;
-        // the bottom row is the Timeline. The bin and the rest ride as background tabs of the
-        // right column (one click away) instead of a fifth panel, and Source is a menu away.
+        // Source was, the Program monitor beside it, and the bin full-height on the right (the
+        // bin's neighbours — the browser, the inspectors, Properties — ride as background tabs
+        // of that column, one click away); the bottom row is the Timeline, and Source is a
+        // menu away.
         _ => hsplit(
             Ratio(0.78),
-            vsplit(Ratio(0.57), hsplit(Ratio(0.62), tabs(&[EffectControls, AudioClipMixer, Metadata], 0), tabs(&[Program], 0)), bottom_editing()),
-            tabs(&[Properties, EssentialGraphics, Text, Project, MediaBrowser, Libraries, Info, Effects, Markers, History], 0),
+            vsplit(Ratio(0.57), hsplit(Ratio(0.55), tabs(&[EffectControls, AudioClipMixer, Metadata], 0), tabs(&[Program], 0)), bottom_editing()),
+            tabs(&[Project, MediaBrowser, Libraries, Info, Markers, History, Effects, Properties, EssentialGraphics, Text], 0),
         ),
     }
 }

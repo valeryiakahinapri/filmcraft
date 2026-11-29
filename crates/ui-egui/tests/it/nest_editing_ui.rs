@@ -88,8 +88,13 @@ fn reveal_in_project_scrolls_to_and_selects_a_clip_in_an_open_folder() {
             (it.id.0, it.item)
         };
         if mode == ViewMode::List {
-            // the clip's media sits in a folder below the others, and every folder is open
-            let bin = d.exec("file.newBin", json!({"name": "Transfers"}))["bin"].as_u64().unwrap();
+            // the clip's media sits in a folder below the others, and every folder is open. The
+            // bin column is full-height in the Editing layout now, so it takes a pile of open
+            // folders to push the item out of sight.
+            let mut bin = 0;
+            for n in 0..48 {
+                bin = d.exec("file.newBin", json!({"name": format!("Transfers {n}")}))["bin"].as_u64().unwrap();
+            }
             d.exec("project.moveToBin", json!({"items": [item.0], "bin": bin}));
             let bins: Vec<u64> = d
                 .app()

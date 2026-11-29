@@ -195,7 +195,9 @@ fn close_gap_can_be_found_assigned_and_run_from_the_shortcut_editor() {
 /// A small gap must not be mistaken for the outer trim handle of an adjacent clip.
 #[test]
 fn right_clicking_a_narrow_gap_opens_its_menu_and_closes_it() {
-    let (mut d, a, b) = Driver::two_clips_at(50);
+    // one frame: the Editing layout's timeline runs the window's full width now, so each frame
+    // is more points on screen and a two-frame gap no longer counts as narrow
+    let (mut d, a, b) = Driver::two_clips_at(49);
     let before = d.harness.state().session.project.clone();
     let ra = d.rect(&format!("timeline.clip.{}", a.0)).unwrap();
     let rb = d.rect(&format!("timeline.clip.{}", b.0)).unwrap();

@@ -257,10 +257,22 @@ fn wheel_over_a_tab_strip_switches_tabs() {
     d.frames(2);
     assert_eq!(shown(&mut d), PanelKind::MediaBrowser, "the wheel over the content keeps the tab");
 
-    for _ in 0..10 {
+    // the group's last tab, whatever the built-in layout is, and no wrap past it
+    fn group(d: &mut Driver) -> Vec<PanelKind> {
+        fn find(n: &Node<PanelKind>) -> Option<Vec<PanelKind>> {
+            match n {
+                Node::Tabs { panels, .. } if panels.contains(&PanelKind::Project) => Some(panels.clone()),
+                Node::Split { first, second, .. } => find(first).or_else(|| find(second)),
+                _ => None,
+            }
+        }
+        d.app().ui.dock.root.as_ref().and_then(find).unwrap()
+    }
+    let last = group(&mut d).pop().unwrap();
+    for _ in 0..(group(&mut d).len() + 2) {
         wheel(&mut d, -40.0);
     }
-    assert_eq!(shown(&mut d), PanelKind::History, "no wrap past the last tab");
+    assert_eq!(shown(&mut d), last, "no wrap past the last tab");
 }
 
 #[test]
@@ -912,14 +924,14 @@ fn opening_a_clip_in_source_focuses_it_so_space_plays_it() {
     assert!(d.app().source_playback.clock.playing, "Space plays the Source clip");
 }
 
-/// #3669: a closed Source panel is reopened (not left hidden) when a clip opens in it.
+/// #3669: a Source panel that is not docked (closed, or left out of the layout) is reopened
+/// (not left hidden) when a clip opens in it.
 #[test]
 fn opening_a_clip_in_source_reopens_a_closed_source_panel() {
     use filmcraft_ui_egui::dock::PanelKind;
     let (mut d, a, _, _) = inspector_selection_driver();
-    d.ok("ui.panel.close", json!({"panel": PanelKind::Source.id()}));
-    d.frames(2);
-    assert!(!d.app().ui.dock.contains(&PanelKind::Source), "Source is closed");
+    // The Editing layout leaves Source out to begin with — the same state a closed panel is in.
+    assert!(!d.app().ui.dock.contains(&PanelKind::Source), "Source is not docked");
     d.exec("source.open", json!({"item": a.0}));
     d.frames(3);
     assert!(d.app().ui.dock.contains(&PanelKind::Source), "Source is docked again");
