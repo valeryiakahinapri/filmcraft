@@ -21,6 +21,9 @@ Priorities and constraints stated by the user:
   source resolution. The cloud PoC is not itself a production SaaS backend.
 - Use rounded-corner styling in FilmCraft's own visual language. Reference projects may inform
   general design concepts, but do not copy their code, artwork, icons, or branding.
+- When taking upstream changes, pin to an official release tag (for example `v0.21.0`). Never
+  merge or rebase onto a nightly or a random `main` commit whose quality is unknown; this rule is
+  also recorded in the wasm-toolchain agent skill.
 - Preserve tested work, report what actually ran, and publish requested artifacts to a feature
   branch; never push directly to `main`.
 

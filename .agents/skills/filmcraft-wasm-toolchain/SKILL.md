@@ -15,6 +15,17 @@ The committed Rust toolchain file, manifests, `xtask`, and those docs define cur
 commands. Do not rely on toolchain paths, downloads, generated `target/` files, or running servers
 from an earlier sandbox; install/activate the toolchain again in the current environment.
 
+## Take upstream changes only as pinned release tags
+
+When incorporating upstream (`storytold/filmcraft`) changes, merge the exact official release tag
+(for example `v0.21.0`, whose annotated tag points at the release commit). Never merge or rebase
+onto `upstream/main`'s tip, a nightly, or an arbitrary commit hash: a release tag is the only
+upstream commit whose quality is known (it passed upstream's own release gate), while a random
+tip may be mid-rebase, broken, or hours from being force-pushed away. If a specific unreleased
+fix is genuinely needed, say so explicitly in the handoff and isolate it as a cherry-pick with
+its own justification, rather than silently moving the base. Record which tag was merged in the
+handoff notes so the provenance of the base is always answerable.
+
 ## Build and validate
 
 1. Use the repository wrapper, not a separately invented web build:
