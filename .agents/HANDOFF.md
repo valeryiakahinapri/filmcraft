@@ -36,9 +36,12 @@ guidance.
 - **The v0.21.0 round is released: `build-20261129-c00d5fcf` (local web-only build).** The
   `artifacts.yml` workflow could not run for that tag — Actions was disabled by the billing
   interruption exactly when the tag was pushed; the API now reports Actions re-enabled
-  (`enabled: true, allowed_actions: all`), so a fresh `build-20261129-<handoff-sha>` tag on the
-  handoff commit gives CI one unmonitored chance at the canonical macOS DMG and the
-  profile-exact web bundle. Prefer that release once it lands. The local release carries
+  (`enabled: true, allowed_actions: all`), and the follow-up tag `build-20261129-4ef6eb94`
+  was pushed on the handoff commit to dispatch it — but **it registered no workflow run**:
+  despite the enabled flag, no runs have been created for any push since 2026-11-26 18:59 UTC
+  (billing still blocks run creation at the account level). Once billing is restored, re-push a
+  fresh `build-*` tag for the canonical macOS DMG and the profile-exact web bundle, and prefer
+  that release once it lands. The local release carries
   `filmcraft-web-0.21.0.zip`, `filmcraft_web_bg.wasm.br` and `SHA-256SUMS.txt`, built from the
   clean tagged tree with rustc 1.95.0, wasm-bindgen 0.2.129, wasm-opt (Binaryen 133) `-O2` and
   brotli q11 `--lgwin=24` (craft-fonts at `b076417b`, all 13 OFL licences in the zip).
@@ -121,11 +124,14 @@ fix them — the +23-commit upstream drift this fork has not taken is the first 
 
 ## Immediate seam for the next session
 
-1. Watch the CI release for the fresh `build-20261129-<handoff-sha>` tag (dispatched, not
-   babysat): it supersedes the local `build-20261129-c00d5fcf` web build with the profile-exact
-   bundle plus the macOS universal DMG. Last round's runner caveats still apply — macos-15
-   queue windows, "Re-run failed jobs" until a runner lands; macos-14 is retired,
-   macos-15-large is unavailable to the account.
+1. The CI dispatch is a dud until billing is fixed: the tag `build-20261129-4ef6eb94` was
+   pushed with Actions showing `enabled`, but no workflow run was created (nothing has run
+   since 2026-11-26 18:59 UTC). Once the account can start jobs again, push a fresh
+   `build-*` tag — that release supersedes the local `build-20261129-c00d5fcf` web build with
+   the profile-exact bundle plus the macOS universal DMG. Last round's runner caveats still
+   apply — macos-15 queue windows, "Re-run failed jobs" until a runner lands; macos-14 is
+   retired, macos-15-large is unavailable to the account. The merge's clearing of the 16
+   drift failures also only becomes CI-visible then.
 2. The preview serves the released v0.21.0 bytes (hash-verified through the whole chain) at
    `:3000/filmcraft/index.html` with Caddy `:81` proxying to it; the sandbox boot script
    restarts the dev server on recycle, and `index.html`'s `?v=` cache-bust rotates with every
