@@ -33,6 +33,30 @@ guidance.
   `tests/it/cloud_rules.rs` — which caught `127.0.0.1.example.com` passing as loopback).
   Snapshots: `download/stages-v021/{edit,assemble,import}.png` (pixel-verified: seam header,
   panel-coloured strips, corner masks, even thirds).
+- **The v0.21.0 round is released: `build-20261129-c00d5fcf` (local web-only build).** The
+  `artifacts.yml` workflow could not run for that tag — Actions was disabled by the billing
+  interruption exactly when the tag was pushed; the API now reports Actions re-enabled
+  (`enabled: true, allowed_actions: all`), so a fresh `build-20261129-<handoff-sha>` tag on the
+  handoff commit gives CI one unmonitored chance at the canonical macOS DMG and the
+  profile-exact web bundle. Prefer that release once it lands. The local release carries
+  `filmcraft-web-0.21.0.zip`, `filmcraft_web_bg.wasm.br` and `SHA-256SUMS.txt`, built from the
+  clean tagged tree with rustc 1.95.0, wasm-bindgen 0.2.129, wasm-opt (Binaryen 133) `-O2` and
+  brotli q11 `--lgwin=24` (craft-fonts at `b076417b`, all 13 OFL licences in the zip).
+  Disclosed deviation: this 4 GiB build host cannot compile single craft-ui crates at the
+  committed `codegen-units = 1` (each needs > 3.5 GiB), so the bundle was built with
+  `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16`, thinLTO retained — wasm 58,952,887 bytes
+  (14,695,909 as `.br`) versus roughly 39 MB / 9.4 MB profile-exact from CI. The 0.21.0 bundle
+  lives in the GitHub release only; it was deliberately not committed into `packaging/web/`
+  (the release pipeline is now the artifact store).
+- Artifact validation on the shipped bundle itself: byte-verified build → zip → GitHub upload
+  (asset digests match) → preview `public/filmcraft/` → HTTP-served bytes; then in headless
+  Chromium (no WebGPU): the wasm instantiates (~2.8 s), the no-adapter path degrades
+  gracefully, the full `window.filmcraft` API is exposed (including the ported
+  `exportLayout`/`applyLayout` and upstream's `uiInspect`), and the bridge matches a CLI built
+  from the same commit exactly — 748 commands, identical order and every metadata field,
+  `describe file.newSequence`, 15 h264 export presets, and a scripted JSON-Lines run. The
+  Node `js-bridge.mjs` (nodejs-target glue) variant was not rerun this round: the raw
+  pre-bindgen wasm had to be freed for disk; rerun it in CI or on the next warm toolchain.
 - Everything is pushed. `origin/main` carries the recovery round, the workflow-stage redesign
   and their fixes; the tag `build-20261126-<sha>` at the tip triggers
   `.github/workflows/artifacts.yml`, which publishes the unsigned macOS universal DMG (ad-hoc
@@ -97,17 +121,19 @@ fix them — the +23-commit upstream drift this fork has not taken is the first 
 
 ## Immediate seam for the next session
 
-1. The release is published: `build-20261126-ef8a96fd` — FilmCraft 0.20.1, unsigned — with the
-   macOS universal DMG (ad-hoc signed, Kokoro voices, craft fonts), the CLI zip, the web zip,
-   the precompressed `filmcraft_web_bg.wasm.br` and `SHA-256SUMS.txt` (the web zip's checksum
-   re-verified after download). GitHub's macos-15 arm64 pool was flaky all afternoon — jobs sat
-   15-minute queue windows and were cancelled — so the workflow now builds both universal
-   slices in ONE job (Rust cross-compiles either target from either host), and the packaging
-   job may need "Re-run failed jobs" until a runner lands; macos-14 cancels instantly
-   (retired fleet), macos-13 queues forever, macos-15-large is not available to the account.
-2. The remaining red on `main` is the 16 pre-existing failures above; decide between the
-   upstream rebase and fixing them forward.
-3. Keep the still-open earlier goal in mind: a genuinely hosted web app/cloud workspace demo.
+1. Watch the CI release for the fresh `build-20261129-<handoff-sha>` tag (dispatched, not
+   babysat): it supersedes the local `build-20261129-c00d5fcf` web build with the profile-exact
+   bundle plus the macOS universal DMG. Last round's runner caveats still apply — macos-15
+   queue windows, "Re-run failed jobs" until a runner lands; macos-14 is retired,
+   macos-15-large is unavailable to the account.
+2. The preview serves the released v0.21.0 bytes (hash-verified through the whole chain) at
+   `:3000/filmcraft/index.html` with Caddy `:81` proxying to it; the sandbox boot script
+   restarts the dev server on recycle, and `index.html`'s `?v=` cache-bust rotates with every
+   build. `public/filmcraft/` is the only preview dependency.
+3. The 16 pre-existing upstream-drift failures are GONE — the pinned v0.21.0 merge cleared
+   them all (full it suite green: 883 passed, 9 shot-only ignored). The old decision between
+   rebasing and fixing forward is resolved.
+4. Keep the still-open earlier goal in mind: a genuinely hosted web app/cloud workspace demo.
    The cloud PoC is loopback-only and unauthenticated; it is not suitable for public exposure.
    Keep headless work distinct from desktop GUI work.
 

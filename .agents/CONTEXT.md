@@ -53,47 +53,32 @@ Priorities and constraints stated by the user:
 
 ## Current published state
 
-The branch is `copilot/wasm-export-performance`, rebased onto `storytold/filmcraft` `main`
-(including upstream's slip-monitor and frame-request-view changes) and pushed to
-`valeryiakahinapri/filmcraft`. It carries, in order: the earlier bridge/cloud/UI work; the WASM
-encoder thread-pool exclusion (native keeps it via target-specific features); the WASM
-workflow/handoff docs; the cumulative UI/layout/menu/scrub/theme changes; the committed
-Brotli q11 precompressed artifact; a round of review fixes over everything above (bridge
-operation serialization and path sandboxing, stepped-export `offlineMedia` recording, cloud
-server upload bounds, xtask layer registration for `filmcraft-cloud`, layout-capture staleness,
-and test coverage for limits/concurrency); the recovered UI-feedback round (Discord button
-removed, web hamburger in Home's spot via the shared `menus::web_menu`, rounded dock cards
-with per-viewport masking and focus ring, `--lgwin=24` brotli fix, craft-common-actions pinned
-to `88148a57`) with two further review rounds fixing a native-window painting blocker and the
-mask colour; and the refreshed web bundle built from that state. Run `git log --oneline
-upstream/main..HEAD` for the current list; hashes in older notes are stale by design.
+`main` on the fork carries, in order: the bridge/cloud/UI rounds (including the WASM encoder
+thread-pool exclusion; native keeps it via target-specific features), the cumulative
+UI/layout/menu/scrub/theme work with its review rounds, the workflow-stage header round, and the
+pinned upstream `v0.21.0` merge with the style/layout feedback round on top. Run `git log
+--oneline upstream/main..HEAD` for the current list; hashes in older notes are stale by design.
 
-The optimized bundle is committed at
-[`packaging/web/filmcraft-web-0.20.1.zip`](../packaging/web/filmcraft-web-0.20.1.zip) (inner WASM
-39,689,696 bytes, 14,658,485 gzip; the zip now also carries the `.br` inside) and the precompressed
-serving artifact at
-[`packaging/web/filmcraft-web-0.20.1/filmcraft_web_bg.wasm.br`](../packaging/web/filmcraft-web-0.20.1/filmcraft_web_bg.wasm.br)
-(9,389,752 bytes; the smallest measured HTTP transfer, served with `Content-Encoding: br`). This
-bundle includes the `ui.layout.*` / `filmcraft.exportLayout()` feature, the rounded dock cards,
-the web hamburger menu and the header without the Discord button — the previous zip predated all
-of those. The local sandbox's last `git push` failed: the fork's GHPAT was rejected (expired or
-rotated); the recovered commits live on the local `copilot/ui-feedback-recovery` branch until a
-fresh token is provided. The fork also carries `.github/workflows/artifacts.yml` (tag-triggered):
-it builds the unsigned macOS universal DMG (Kokoro voices, craft fonts, ad-hoc signed) plus the
-web bundle and publishes them as a GitHub release with the workflow's own token — no Apple
-certificate exists on the fork, so Gatekeeper needs an explicit first-launch open.
+The published web bundle is the GitHub release for tag `build-20261129-c00d5fcf` (FilmCraft
+0.21.0, local web-only build; HANDOFF.md records the build note and the `codegen-units`
+deviation forced by the 4 GiB build host). Release assets are the artifact store now; the
+superseded 0.20.1 zip and `.br` remain under `packaging/web/` for history. The fork's
+`.github/workflows/artifacts.yml` (tag-triggered) builds the unsigned macOS universal DMG
+(Kokoro voices, craft fonts, ad-hoc signed) plus the profile-exact web bundle and publishes
+them as a GitHub release with the workflow's own token — no Apple certificate exists on the
+fork, so Gatekeeper needs an explicit first-launch open. Actions availability is subject to the
+account's billing status (it was disabled for a window around 2026-11-29 and re-enabled after).
 
-The release pipeline applies Binaryen `-O2` after wasm-bindgen when available. The size reduction
-combines WebGPU-only dependencies and omission of optional Noto Serif in the browser; it is not a
-per-module profile. A short local Node H.264 comparison measured warm O2 samples at about 477 ms
-and O3 at about 485 ms; this is workload-specific, not a general benchmark. Browser scrubbing is
-throttled and downscaled in code (Timeline scrub drags; see docs/web.md for the monitor-scrub-bar
-scope note) but has not been profiled in a real browser. See
+The release pipeline applies Binaryen `-O2` after wasm-bindgen when available. The size
+reduction combines WebGPU-only dependencies and omission of optional Noto Serif in the browser;
+it is not a per-module profile. A short local Node H.264 comparison measured warm O2 samples at
+about 477 ms and O3 at about 485 ms; this is workload-specific, not a general benchmark. Browser
+scrubbing is throttled and downscaled in code (Timeline scrub drags; see docs/web.md for the
+monitor-scrub-bar scope note) but has not been profiled in a real browser. See
 [web build docs](../docs/web.md) for current build and API details, and
-[HANDOFF.md](HANDOFF.md) for the quality-gate record and the open items (browser smoke rerun,
-pre-existing `proxies.rs:554` wasm clippy finding, and the upstream `craft-fcproj-format` rev
-divergence). Toolchains, `target/` output, and any running preview servers are ephemeral across
-sandboxes; artifacts are in git.
+[HANDOFF.md](HANDOFF.md) for the quality-gate record and open items. Toolchains, `target/`
+output, and any running preview servers are ephemeral across sandboxes; artifacts are in the
+releases and in git.
 
 ## References
 
