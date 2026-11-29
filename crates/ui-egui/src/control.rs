@@ -574,7 +574,9 @@ fn apply_layout_preset(app: &mut FilmcraftApp, ctx: &egui::Context, params: &Val
     app.ui.show_status_bar = ui.show_status_bar;
     app.ui.mixer_fx_open = ui.mixer_fx_open;
     app.ui.keys.maximized = ui.maximized;
-    app.pending_panel_raise = None;
+    // The preset's focus is authoritative; a stale raise/focus from the previous layout
+    // must not survive the swap.
+    app.dock_focus = None;
     let panels = app.ui.dock.panels().len();
     let floating = app.ui.dock.floating.len();
     Ok(json!({"workspace": target, "saved": save, "panels": panels, "floating": floating}))

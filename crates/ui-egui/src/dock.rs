@@ -278,10 +278,9 @@ impl LayoutPreset {
 
         let mut layout = ui.dock.clone();
         for window in &mut layout.floating {
-            window.rect = relative_rect(window.rect, viewport)?;
+            // Viewport-relative, and without the OS-window placement: a preset is portable.
+            window.rect = rect_from_xywh(relative_rect(rect_to_xywh(window.rect), viewport)?);
             window.native = None;
-            window.monitor = None;
-            window.monitor_size = None;
         }
         let focused =
             if layout.is_visible(ui.focused) { ui.focused } else { layout.visible_panels().first().copied().ok_or("current layout has no visible panel")? };
@@ -339,10 +338,7 @@ impl LayoutPreset {
         self.validate_fields()?;
         validate_viewport(viewport, "target")?;
         for window in &mut self.layout.floating {
-            let rect = absolute_rect(window.rect, viewport)?;
-            let mut fresh = Floating::new(window.root.clone(), rect);
-            fresh.minimized = window.minimized;
-            *window = fresh;
+            window.rect = rect_from_xywh(absolute_rect(rect_to_xywh(window.rect), viewport)?);
         }
         for floating in &mut self.ui.closed_floating {
             floating.rect = absolute_rect(floating.rect, viewport)?;
@@ -417,6 +413,15 @@ fn validate_viewport(viewport: [f32; 2], label: &str) -> Result<(), String> {
     } else {
         Err(format!("{label} viewport must have finite positive dimensions no larger than 100000 points"))
     }
+}
+
+/// The preset's rectangle format at the serde boundary: `[x, y, width, height]`.
+fn rect_to_xywh(rect: egui::Rect) -> [f32; 4] {
+    [rect.min.x, rect.min.y, rect.width(), rect.height()]
+}
+
+fn rect_from_xywh(rect: [f32; 4]) -> egui::Rect {
+    egui::Rect::from_min_size(egui::pos2(rect[0], rect[1]), egui::vec2(rect[2], rect[3]))
 }
 
 fn validate_rect(rect: [f32; 4], label: &str) -> Result<(), String> {
