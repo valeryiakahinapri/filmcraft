@@ -6,7 +6,7 @@ use egui::{Align2, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 use serde::{Deserialize, Serialize};
 
 use craft_behavior::dock::SplitSize;
-use craft_behavior::dock::{Action, Floating, Node};
+use craft_behavior::dock::{Action, Floating, Node, StackEntry};
 use craft_behavior::flow::Axis;
 
 use crate::icons::{self, Icon};
@@ -1259,39 +1259,40 @@ mod tests {
         ui.timeline.split = 0.6;
         ui.timeline.video_track_h = 72.0;
         ui.timeline.header_w = 220.0;
-        ui.dock = Layout {
-            root: Some(Node::Split {
-                axis: SplitAxis::Horizontal,
-                size: SplitSize::Ratio(0.65),
-                first: Box::new(Node::Stack {
-                    entries: vec![
-                        craft_ui::docking::StackEntry { panel: PanelKind::Project, open: true, height: Some(280.0) },
-                        craft_ui::docking::StackEntry { panel: PanelKind::Effects, open: false, height: Some(160.0) },
-                    ],
+        ui.dock = Layout::new(
+            Some(Node::split(
+                Axis::X,
+                SplitSize::Ratio(0.65),
+                Node::stack({
+                    let mut project = StackEntry::new(PanelKind::Project);
+                    project.height = Some(280.0);
+                    let mut effects = StackEntry::new(PanelKind::Effects);
+                    effects.open = false;
+                    effects.height = Some(160.0);
+                    vec![project, effects]
                 }),
-                second: Box::new(Node::Tabs { panels: vec![PanelKind::Timeline], active: 0 }),
-            }),
-            floating: vec![{
-                let mut window = Floating::single(vec![PanelKind::Info], 0, [80.0, 120.0, 320.0, 180.0]);
-                window.minimized = true;
-                window.native = Some([10.0, 20.0, 300.0, 200.0]);
-                window.monitor_size = Some([1920.0, 1080.0]);
+                Node::tabs(vec![PanelKind::Timeline], 0),
+            )),
+            vec![{
+                let mut window = Floating::single(7, vec![PanelKind::Info], 0, egui::Rect::from_min_size(egui::pos2(80.0, 120.0), egui::vec2(320.0, 180.0)));
+                window.column.groups[0].minimized = true;
+                window.native = Some(craft_behavior::placement::Placement::new([300.0, 200.0], 2.0));
                 window
             }],
-        };
+        );
         ui.closed_floating = vec![(PanelKind::Metadata, [400.0, 100.0, 200.0, 300.0])];
 
         let preset = LayoutPreset::capture(&ui, [800.0, 600.0]).unwrap();
         assert_eq!(preset.schema, LAYOUT_PRESET_SCHEMA);
         assert_eq!(preset.ui.maximized, Some(PanelKind::Timeline));
-        assert_eq!(preset.layout.floating[0].rect, [0.1, 0.2, 0.4, 0.3]);
+        assert_eq!(rect_to_xywh(preset.layout.floating[0].rect), [0.1, 0.2, 0.4, 0.3]);
         assert_eq!(preset.ui.closed_floating[0].rect, [0.5, 100.0 / 600.0, 0.25, 0.5]);
         assert_eq!(preset.layout.floating[0].native, None);
-        assert_eq!(preset.layout.floating[0].monitor_size, None);
+        assert_eq!(preset.layout.floating[0].id, 7);
 
         let (layout, panel_ui) = preset.resolve([1600.0, 1200.0]).unwrap();
-        assert_eq!(layout.floating[0].rect, [160.0, 240.0, 640.0, 360.0]);
-        assert!(layout.floating[0].minimized);
+        assert_eq!(rect_to_xywh(layout.floating[0].rect), [160.0, 240.0, 640.0, 360.0]);
+        assert!(layout.floating[0].column.groups[0].minimized);
         assert_eq!(panel_ui.closed_floating[0].rect, [800.0, 200.0, 400.0, 600.0]);
         assert_eq!(panel_ui.effect_controls_split, 240.0);
         assert_eq!(panel_ui.maximized, Some(PanelKind::Timeline));
@@ -1302,7 +1303,7 @@ mod tests {
         assert_eq!(panel_ui.timeline.header_width, 220.0);
         let Some(Node::Split { size, first, .. }) = layout.root else { panic!("root split") };
         assert_eq!(size, SplitSize::Ratio(0.65));
-        assert!(matches!(*first, Node::Stack { ref entries } if entries.get(1).is_some_and(|entry| !entry.open)));
+        assert!(matches!(*first, Node::Stack { ref entries, .. } if entries.get(1).is_some_and(|entry| !entry.open)));
     }
 
     #[test]
