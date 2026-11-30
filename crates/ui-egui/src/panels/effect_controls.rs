@@ -415,6 +415,9 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
         let tk = rate.snap_nearest(it.start + Tick((f * it.duration.0 as f64) as i64));
         app.stop_for_scrub();
         app.session.set_playhead(tk);
+        // the Effect Controls' own scrub notes the unified scrub latch, so the web's preview
+        // gating follows it exactly like the Timeline's ruler (a click stays full quality)
+        app.note_scrub(ui.ctx());
     }
     // the divider: a line the height of the panel, a resize cursor and a wider grab area
     let divider = Rect::from_min_max(pos2(split - 2.0, rect.min.y), pos2(split + 4.0, rect.max.y - 26.0));

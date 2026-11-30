@@ -67,7 +67,7 @@ panic on `wasm32-unknown-unknown` (use `filmcraft_engine::temp_dir`, `web_time`,
 
 | Desktop | Web |
 |---|---|
-| frame worker threads | `FrameServer::pump`: queued frame jobs run on the UI thread between egui frames, highest priority first, within a time budget (6 ms while timeline scrubbing, 24 ms while playing, 40 ms otherwise) |
+| frame worker threads | `FrameServer::pump`: queued frame jobs run on the UI thread between egui frames, highest priority first, within a time budget (6 ms while any scrub drag is live, 24 ms while playing, 40 ms otherwise) |
 | export on a worker thread | `filmcraft_export::Exporter`: the export advances one frame per step from `Session::pump_jobs`, 30 ms per UI frame; progress shows in the header like on the desktop |
 | `std::fs` (`FsServices`) | `fs::WebServices`: a virtual file table. Picked/dropped files are `File` handles (never copied); files the app writes are kept in memory and offered as downloads |
 | file dialogs | File System Access `showOpenFilePicker` where available, else `<input type=file>`; drop files anywhere on the page |
@@ -138,12 +138,14 @@ bytes. The CPU renderer and codec implementations remain because the bridge, exp
 fallback paths still use them; their savings have not been independently measured and they are not
 safe removal candidates without further call-graph and feature analysis.
 
-While dragging the Timeline playhead, the browser requests preview frames no more often than 15 fps
-and caps their resolution at one half. It gives each cooperative frame-pump pass a 6 ms budget so
-input and painting can proceed; on release it immediately requests the normal paused resolution. Audio
-scrubbing is disabled in the browser to avoid mixing audio on the UI thread while dragging. These
-caps key on the Timeline scrub drag; the Program monitor's own scrub bar and timecode drags are
-covered by the pump budget but not the 15 fps / half-scale caps.
+While a scrub drag is live — the Timeline ruler, a monitor's scrub bar or playhead handle, a
+dragged timecode, or the Effect Controls / Transition lanes; all of these note one shared scrub
+latch that `scrub_tick` ages once per UI pass — the browser requests Program preview frames no
+more often than 15 fps and caps their resolution at one half. It gives each cooperative
+frame-pump pass a 6 ms budget so input and painting can proceed; on release it immediately
+requests the normal paused resolution. A click that only seeks once does not latch: it keeps its
+single full-quality request. Audio
+scrubbing is disabled in the browser to avoid mixing audio on the UI thread while dragging.
 The optional Noto Serif face is not bundled for the web; unknown or unavailable families fall back
 to Inter, while native builds retain all bundled fonts.
 

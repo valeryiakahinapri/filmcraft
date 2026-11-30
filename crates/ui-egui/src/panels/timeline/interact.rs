@@ -698,6 +698,8 @@ fn drag_update(app: &mut FilmcraftApp, ui: &mut egui::Ui, resp: &egui::Response,
                     tt = snap_playhead(app, seq, layout, tt);
                 }
                 app.session.set_playhead(tt);
+                // the ruler's drag notes the unified scrub latch, like every other scrub surface
+                app.note_scrub(&ctx);
                 Some(Drag::Scrub { initial })
             }
             Drag::Pan { last, start_scroll, start_v, audio, start_a } => {

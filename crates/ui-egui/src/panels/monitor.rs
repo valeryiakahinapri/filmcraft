@@ -5,8 +5,9 @@
 //! While playing we prefetch the next frames in priority order; while scrubbing the exact frame is
 //! requested first and the nearest cached frame is shown until it arrives (no black flashes), or
 //! failing that the frame asked for a refresh earlier, so the picture follows a scrub or a value
-//! that is dragged instead of waiting for the mouse to rest. The browser caps Timeline-scrub
-//! requests at 15 fps and half resolution, then requests the normal paused frame on release.
+//! that is dragged instead of waiting for the mouse to rest. The browser caps scrub requests
+//! (any scrub surface, not just the Timeline ruler — see `scrub::ScrubLatch`) at 15 fps and half
+//! resolution, then requests the normal paused frame on release.
 
 use egui::{Align2, Color32, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 use filmcraft_project::ItemKind;
@@ -31,7 +32,10 @@ const WEB_SCRUB_PREVIEW_INTERVAL: f64 = 1.0 / 15.0;
 const WEB_SCRUB_PREVIEW_SCALE: f32 = 0.5;
 
 fn web_scrubbing(app: &FilmcraftApp, which: Which) -> bool {
-    cfg!(target_arch = "wasm32") && which == Which::Program && matches!(app.tl.drag.as_ref(), Some(crate::panels::timeline::Drag::Scrub { .. }))
+    // The unified scrub latch (noted by every scrub surface, aged by `scrub_tick` once per pass):
+    // a monitor scrub bar, a dragged timecode and the Effect Controls / Transition lanes gate the
+    // Program preview exactly like a Timeline ruler drag.
+    cfg!(target_arch = "wasm32") && which == Which::Program && app.scrubbing()
 }
 
 fn request_frame_due(ctx: &egui::Context, which: Which, web_scrubbing: bool) -> bool {
@@ -553,6 +557,10 @@ fn controls_row(
     let min = if which == Which::Program { Tick::ZERO } else { origin };
     match crate::widgets::timecode_field(ui, egui::Id::unique((prefix, "timecode")), tc_rect, &tc, time, min, rate, drop_frame, time_display, t.timecode) {
         Some(Ok(to)) => {
+            // a dragged timecode is a scrub: note it in the unified latch, so the web's preview
+            // gating follows it like any other drag (a typed commit has no pointer down and the
+            // note is a no-op, so it keeps its full-quality request)
+            app.note_scrub(&ctx);
             let cmd = if which == Which::Program { "playhead.set" } else { "source.setPlayhead" };
             if let Err(e) = app.session.execute(cmd, json!({"time": to.0})) {
                 app.ui.status = e.to_string();
@@ -1148,6 +1156,9 @@ fn mini_timeline(
         }
     });
     if let Some(tk) = scrub {
+        // any live drag notes the unified scrub latch, so the web's preview gating follows this
+        // bar exactly like the Timeline's ruler (a click seeks once and stays full quality)
+        app.note_scrub(ui.ctx());
         match which {
             Which::Program => {
                 app.stop_for_scrub();

@@ -12,6 +12,13 @@
 //! #2633), and `cpal::Stream` is `!Send`. An implementation opens the stream on a thread that
 //! keeps owning it and returns at once, so a press or a drag never waits for the device.
 //! The browser disables scrub audio so its single UI thread can prioritize preview frames.
+//!
+//! This module also owns the unified scrub latch ([`ScrubLatch`]): every pointer-driven playhead
+//! scrub — the Timeline ruler, a monitor's scrub bar and playhead handle, a dragged timecode, the
+//! Effect Controls and Transition lanes — notes it, and the once-per-pass `scrub_tick` clears it
+//! when the button comes up. The web's scrub gating (the Program preview at half resolution and
+//! 15 fps, the small frame-pump budget) keys off the latch, so every scrub surface gets the same
+//! treatment instead of only the Timeline's ruler.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -77,6 +84,38 @@ impl ScrubAudio {
     }
 }
 
+/// One latch for every pointer-driven scrub: the Timeline ruler, a monitor's scrub bar and
+/// playhead handle, a dragged timecode, the Effect Controls and Transition lanes. Each setter
+/// site notes the drag with [`FilmcraftApp::note_scrub`], and `scrub_tick` — once per UI pass,
+/// before the panels draw — clears it once the button is up. The web's scrub gating (the Program
+/// preview at half resolution and 15 fps, the small frame-pump budget) keys off
+/// [`FilmcraftApp::scrubbing`] instead of each surface inspecting its own drag state, so every
+/// scrub path gets the same treatment and the first pass after the release asks for the
+/// full-quality frame at once.
+///
+/// Native builds note the latch too (the note is one store); only the web's gates read it.
+#[derive(Default)]
+pub struct ScrubLatch {
+    /// The UI-clock time of the last noted scrub; `None` while no scrub drag is live.
+    last: Option<f64>,
+}
+
+impl FilmcraftApp {
+    /// Note a scrub in the latch — a live drag only: the pointer is held down. A click or a
+    /// typed timecode moves the playhead once and keeps its full-quality request; a drag keeps
+    /// moving it, and those repeats are what the web's scrub gating exists for.
+    pub(crate) fn note_scrub(&mut self, ctx: &egui::Context) {
+        if ctx.input(|i| i.pointer.any_down()) {
+            self.scrub_latch.last = Some(self.now());
+        }
+    }
+
+    /// A scrub drag is live: the button has not come up since the last noted scrub.
+    pub fn scrubbing(&self) -> bool {
+        self.scrub_latch.last.is_some()
+    }
+}
+
 impl FilmcraftApp {
     /// Once a frame: play a grain when the playhead moved under a held mouse button.
     pub(crate) fn scrub_audio(&mut self, ctx: &egui::Context) {
@@ -93,6 +132,12 @@ impl FilmcraftApp {
     }
 
     fn scrub_tick_with_audio(&mut self, now: f64, down: bool, audio_allowed: bool) -> bool {
+        // The unified scrub latch ages here — once per pass, before any panel draws: a drag stays
+        // live while the button is down, and the first pass after the release clears it, so that
+        // pass's Program request is already the full-quality one.
+        if !down {
+            self.scrub_latch.last = None;
+        }
         let ph = self.session.playhead();
         let prev = self.scrub.last_tick.replace(ph);
         if self.playback.playing || self.source_playback.clock.playing {
@@ -341,6 +386,26 @@ mod tests {
         app.scrub_tick(0.0, true);
         app.session.set_playhead(rate.tick_of(60));
         assert!(!app.scrub_tick(0.02, true), "playback owns the device");
+    }
+
+    /// The unified scrub latch: a noted drag stays live across the ticks that see the button
+    /// down, and the pass that releases the pointer clears it (the web's preview gating and the
+    /// frame-pump budget follow it).
+    #[test]
+    fn the_scrub_latch_is_live_while_held_and_clears_on_release() {
+        let (mut app, _) = app(false);
+        assert!(!app.scrubbing(), "nothing noted yet");
+        app.scrub_latch.last = Some(0.0);
+        assert!(app.scrubbing(), "a noted scrub is live");
+        app.scrub_tick(0.02, true);
+        assert!(app.scrubbing(), "the tick keeps a live drag while the button is down");
+        app.scrub_tick(0.03, true);
+        assert!(app.scrubbing(), "a drag that only holds still stays live");
+        app.scrub_tick(0.04, false);
+        assert!(!app.scrubbing(), "the release pass clears the latch");
+        app.scrub_latch.last = Some(0.05);
+        app.scrub_tick(0.05, true);
+        assert!(app.scrubbing(), "a new drag is live again");
     }
 
     #[test]

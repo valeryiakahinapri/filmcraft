@@ -424,6 +424,9 @@ fn timeline(app: &mut FilmcraftApp, ui: &mut egui::Ui, lane: Rect, id: Transitio
     if let Some(tk) = seek {
         app.stop_for_scrub();
         app.session.set_playhead(tk);
+        // the Transition lane's seek notes the unified scrub latch, so the web's preview gating
+        // follows it exactly like the Timeline's ruler (a click stays full quality)
+        app.note_scrub(ui.ctx());
     }
     if let Some((a, b, d)) = rolled
         && let Err(e) = app.session.execute("timeline.roll", json!({"left": a.0, "right": b.0, "delta": d.0}))

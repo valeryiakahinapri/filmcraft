@@ -56,18 +56,20 @@ Priorities and constraints stated by the user:
 `main` on the fork carries, in order: the bridge/cloud/UI rounds (including the WASM encoder
 thread-pool exclusion; native keeps it via target-specific features), the cumulative
 UI/layout/menu/scrub/theme work with its review rounds, the workflow-stage header round, the
-pinned upstream `v0.21.0` merge with the style/layout feedback round on top, and the
-2026-11-30 revert of that round's corner pass and panel-menu button back to the previous
-release's 6 pt card geometry (`6bd9fa2d`). Run `git log --oneline upstream/main..HEAD` for the
-current list; hashes in older notes are stale by design.
+pinned upstream `v0.21.0` merge with the style/layout feedback round on top, the 2026-11-30
+revert of that round's corner pass and panel-menu button back to the previous release's 6 pt
+card geometry (`6bd9fa2d`), and the same day's restoration of the scrub-latency source the
+rollback had eaten (the unified `ScrubLatch` round). Run `git log --oneline upstream/main..HEAD`
+for the current list; hashes in older notes are stale by design.
 
 The published web bundle is the GitHub release for tag `build-20261130-6bd9fa2d` (FilmCraft
 0.21.0, local web-only build; HANDOFF.md records the build note and the `codegen-units`
 deviation forced by the 4 GiB build host). That bundle carries a first scrub-latency pass
 (unified scrub latch, monitor drag bar behind the timeline's web scrub gating, pump tick
 budget) that was built beyond the tagged commit — a sandbox rollback lost its source before it
-could be committed, so it must be re-created as a follow-up commit; the release body
-discloses this. Release assets are the artifact store now; the superseded 0.20.1 zip and `.br`
+could be committed, and the release body discloses this; the source has since been restored as a
+follow-up commit on `main` (re-done from the documented design, gated by its own round's
+tests). Release assets are the artifact store now; the superseded 0.20.1 zip and `.br`
 remain under `packaging/web/` for history. The fork's
 `.github/workflows/artifacts.yml` (tag-triggered) builds the unsigned macOS universal DMG
 (Kokoro voices, craft fonts, ad-hoc signed) plus the profile-exact web bundle and publishes
@@ -79,11 +81,13 @@ The release pipeline applies Binaryen `-O2` after wasm-bindgen when available. T
 reduction combines WebGPU-only dependencies and omission of optional Noto Serif in the browser;
 it is not a per-module profile. A short local Node H.264 comparison measured warm O2 samples at
 about 477 ms and O3 at about 485 ms; this is workload-specific, not a general benchmark. Browser
-scrubbing is throttled and downscaled in code (Timeline scrub drags; see docs/web.md for the
-monitor-scrub-bar scope note); engine-level baselines now exist (2026-11-30 smoke: 345 fps
+scrubbing is throttled and downscaled in code (every scrub surface keys on one shared latch aged
+once per UI pass; see docs/web.md); engine-level baselines now exist (2026-11-30 smoke: 345 fps
 sequential software H.264 decode at 640×360, ~23 ms per scrub render after the first seek,
-1.9 % cache hit on random scrub, `FrameRequest.scale` ignored by the H.264 decode path), but
-the full hot path has not been profiled in a real browser with the UI running. See
+1.9 % cache hit on random scrub; and the committed `h264_scale_profiling` test: 1080p
+10.50 ms/frame, a 0.5-scale request on the same file 10.58 ms/frame still returning 1920×1080
+— `FrameRequest.scale` never reaches the H.264 decoder — versus 2.35 ms/frame for a real 480p
+file, 4.47×), but the full hot path has not been profiled in a real browser with the UI running. See
 [web build docs](../docs/web.md) for current build and API details, and
 [HANDOFF.md](HANDOFF.md) for the quality-gate record and open items. Toolchains, `target/`
 output, and any running preview servers are ephemeral across sandboxes; artifacts are in the

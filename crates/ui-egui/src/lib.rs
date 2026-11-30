@@ -228,6 +228,10 @@ pub struct FilmcraftApp {
     pub(crate) scrub_sequence: Option<filmcraft_project::ItemId>,
     /// Audio during scrubbing (#211).
     pub scrub: scrub::ScrubAudio,
+    /// The unified scrub latch ([`scrub::ScrubLatch`]): every pointer scrub notes it and
+    /// `scrub_tick` ages it once per pass. The web's scrub gating and the frame-pump budget
+    /// read it, so a monitor's scrub bar or an Effect Controls lane gates like the ruler does.
+    pub(crate) scrub_latch: scrub::ScrubLatch,
     pub hooks: HostHooks,
     pub dialog: Option<Dialog>,
     pub(crate) updates_rt: updates_ui::Runtime,

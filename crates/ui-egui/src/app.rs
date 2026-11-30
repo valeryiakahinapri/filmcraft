@@ -52,6 +52,7 @@ impl FilmcraftApp {
             scrub_rate: None,
             scrub_sequence: None,
             scrub: Default::default(),
+            scrub_latch: Default::default(),
             hooks: HostHooks::default(),
             // Unsaved changes left by a session that died are offered first thing.
             dialog: recovery.then_some(Dialog::Recovery),
@@ -278,7 +279,10 @@ impl FilmcraftApp {
     /// Background queues and idempotent deadlines that are safe on every logic call.
     fn logic_background(&mut self, ctx: &egui::Context, now: f64) {
         self.frames.set_context(ctx);
-        let web_scrubbing = cfg!(target_arch = "wasm32") && matches!(self.tl.drag.as_ref(), Some(crate::panels::timeline::Drag::Scrub { .. }));
+        // The unified scrub latch (aged by `scrub_tick` once per pass) covers every scrub surface
+        // — the Timeline ruler, a monitor's scrub bar, a dragged timecode, the Effect Controls and
+        // Transition lanes — so the pump's budget shrinks for all of them, not just the ruler.
+        let web_scrubbing = cfg!(target_arch = "wasm32") && self.scrubbing();
         self.frames.pump(frame_pump_budget(self.playback.playing, web_scrubbing));
         self.session.poll_persistence();
         panels::trim_monitor::advance_at(self, now);

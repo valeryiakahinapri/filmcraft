@@ -8,6 +8,35 @@ guidance.
 
 ## Published state
 
+- **This round (2026-11-30, later that day): the lost scrub-latency source is restored.** The
+  first scrub pass whose source the rollback ate (see the incident bullet below) is re-done as a
+  real commit from the documented design. One unified `ScrubLatch` (`scrub.rs`): the Timeline
+  ruler drag, a monitor's scrub bar and playhead handle, a dragged timecode and the Effect
+  Controls / Transition lanes all note it (`FilmcraftApp::note_scrub` — a no-op unless the
+  pointer is down, so a click that seeks once keeps its full-quality request), and `scrub_tick`,
+  once per UI pass before the panels draw, ages it and clears it on the release pass, so that
+  pass's Program request is already the full-quality one. The web's scrub gating (Program preview
+  at half resolution and 15 fps) and `frame_pump_budget`'s 6 ms tier key off the latch instead of
+  `tl.drag`, so every scrub surface is covered, not only the ruler; `docs/web.md`'s scope note is
+  rewritten accordingly. Gates: fmt, wasm clippy (ui-egui lib, `-D warnings`), the lib suite
+  (412 passed), the full it suite in per-module batches — 900 passed — and the new
+  `tests/it/scrub_latch_ui.rs` (ruler, Program scrub bar, bar click, Effect Controls lane,
+  Transition lane) plus the latch unit test. Whole-binary it runs OOM even with `--test-threads=1`
+  on this 3.9 GiB box (kittest contexts accumulate across tests in one process): batch per module,
+  one fresh process each. On the deployed build the headless browser gate repeated the 11-30
+  checks: the wasm instantiates (2.5 s), the bridge catalog is the same 748 commands, an import →
+  `file.newSequenceFromClip` → 41-step playhead scrub with 11 `renderFrame`s ran clean (renders
+  ~25–30 ms warm, 70 ms first; decode 2.89 ms/sample; `benchmarkDecode` 349 fps at 640×360), and
+  the only page error is the expected no-adapter rethrow.
+- **The profiling baseline is now a committed, runnable test.**
+  `crates/codecs/tests/h264_scale_profiling.rs` (ignored; run with `cargo test -p filmcraft-codecs
+  --test h264_scale_profiling -- --ignored --nocapture`) generates 1080p and 480p H.264 clips
+  with ffmpeg (the cached `fixture` matrix) and times sequential decoding on fresh sources.
+  This box, warm, 120 frames at 30 fps: 1080p 10.50 ms/frame; a 0.5-scale request on the same
+  file 10.58 ms/frame — and it still returns 1920×1080, which the test asserts:
+  `FrameRequest.scale` does not reach the H.264 decoder, so a half-resolution preview request
+  pays the full 1080p decode. A real 480p file decodes at 2.35 ms/frame (4.47× cheaper, against
+  a 5.06× pixel ratio). The 480p proxy therefore has to be a separate asset, not a scale hint.
 - **This round (2026-11-30): the corner/menu revert and its release.** The user found the 10 pt
   corner re-port of the v0.21.0 round broken ("extremely broken and not acceptable") and the ≡
   panel-menu button left-bound and dead. `main` at `6bd9fa2d` reverts both, measured and fixed
@@ -33,8 +62,9 @@ guidance.
   tree, and the session was interrupted and the sandbox rolled back to a pre-v0.21.0 snapshot
   before they were committed — **that source is lost**. The released bundle therefore carries
   the scrub pass beyond the tagged commit (disclosed in the release body); the working tree at
-  `6bd9fa2d` does NOT contain it. First task of the scrub round: redo the source as a real
-  commit from the design above, then continue the profiling.
+  `6bd9fa2d` did NOT contain it. That first pass has since been re-created as a real commit from
+  the design above (see the restoration round at the top of Published state); the release bundle
+  itself is unchanged.
 - This round's artifact validation on the shipped bundle: byte-verified build → zip → GitHub
   upload (digests match) → preview; then in headless Chromium (still no WebGPU —
   SwiftShader-WebGPU would not come up in the container even with `--enable-unsafe-swiftshader
@@ -161,29 +191,34 @@ fix them — the +23-commit upstream drift this fork has not taken is the first 
 
 ## Immediate seam for the next session
 
-1. **The scrub round is the standing user request.** First redo the lost scrub-latency source as
-   a real commit (design in the rollback-incidents bullet above: the unified latch, the monitor
-   drag bar behind the timeline's web scrub gating, the pump tick budget, the effect/transition
-   sites; `scrub_tick` runs once per pass — that is where the latch belongs). Then the deep
-   profiling the user asked for: 480p proxy evaluation (`benchmarkDecode` says software decode
-   is not the bottleneck at proxy scale — 345 fps at 640×360 — but `FrameRequest.scale` is
-   ignored by the H.264 decode path, so half-res requests still pay full 1080p decode), tick
+1. **The scrub round is the standing user request.** The lost first pass is restored (the round
+   bullet at the top of Published state); what remains is the deep profiling the user asked for:
+   the 480p proxy pipeline as a real separate asset (the committed `h264_scale_profiling` test
+   proves a scale hint cannot substitute — 0.5-scale requests pay the full 1080p decode), tick
    budgeting, and real-time audio preview off by default on the web (as an option). Measure with
    the bridge's `benchmarkDecode` + `perf.stats` (decodeMs p50/p95, playheadFrame, monitor
-   fps/frameMs) and ffmpeg-generated media; the baselines from this round's smoke are recorded
-   above.
+   fps/frameMs) and ffmpeg-generated media; the baselines are this round's profiling numbers and
+   the 11-30 smoke (avg 23.4 ms/render, 345 fps at 640×360, 1.9 % cache hit on random scrub).
 2. The CI dispatch remains a dud until billing is fixed: a fresh `build-20261130-<handoff-sha>`
    tag is pushed with this round's handoff commit. No workflow run has been created for any push
    since 2026-11-26 18:59 UTC despite Actions reporting `enabled`. Once the account can start
    jobs again, that release supersedes the local web builds with the profile-exact bundle plus
    the macOS universal DMG. Last round's runner caveats still apply — macos-15 queue windows,
    "Re-run failed jobs" until a runner lands.
-3. The preview serves the released `build-20261130-6bd9fa2d` bytes at `:3000/filmcraft/index.html`
-   with Caddy `:81` proxying to it; the sandbox boot script restarts the dev server on recycle,
-   and `index.html`'s `?v=` cache-bust rotates with every build. Only the build outputs rotate in
-   `public/filmcraft/` per round; the packaging statics (HOSTING.md and friends) live in the
-   release zips — the preview's HOSTING.md was refreshed to the 6bd9fa2d packaging version this
-   round.
+3. The preview `public/filmcraft/` serves **this round's restored-source build** (wasm sha
+   `1b8af79c…`, 54,014,445 bytes, 12,064,775 as `.br`, build hash `1e6a972b05d0e839`), built with
+   rustc 1.95.0, wasm-bindgen 0.2.129, wasm-opt (Binaryen 133) `-O2` and brotli q11 `--lgwin=24`,
+   the same disclosed `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16` deviation — note the wasm is
+   4.9 MB smaller than the 6bd9fa2d bundle with no functional gap found (same 748-command
+   catalog, same engine smoke); the GitHub release for `build-20261130-6bd9fa2d` is unchanged.
+   The page is at `:3000/filmcraft/index.html` with Caddy `:81` proxying to it, and the sandbox's
+   Next config now also maps the bare `/filmcraft` directory URL to the entry document (Next
+   serves no directory index for public files). wasm-bindgen and wasm-opt OOM beside the resident
+   dev-server stack on this 3.9 GiB box: stop the server for the bindgen → wasm-opt → brotli
+   chain and restart it after (`scripts/gate-pipeline-c.sh` in the sandbox), and build with
+   `CARGO_BUILD_JOBS=2` — the 4-way jobserver OOM-kills ui-egui's release codegen even at
+   codegen-units=16. Only the build outputs rotate in `public/filmcraft/` per round; the
+   packaging statics (HOSTING.md and friends) live in the release zips.
 4. The 16 pre-existing upstream-drift failures are GONE — the pinned v0.21.0 merge cleared
    them all (full it suite green at the merge: 883 passed, 9 shot-only ignored).
 5. Keep the still-open earlier goal in mind: a genuinely hosted web app/cloud workspace demo.
