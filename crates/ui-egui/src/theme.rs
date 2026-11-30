@@ -15,8 +15,9 @@ pub const PANEL_STRIP: f32 = 28.0;
 
 /// The corner radius of a dock panel's card, shared by the craft theme's `radius.panel` pin and
 /// the dock's own card pass, so the theme's frames (floating windows, popups) and FilmCraft's
-/// masked corners draw the same arc. Pronounced, not subtle: FilmCraft's own visual language.
-pub const CARD_RADIUS: f32 = 10.0;
+/// masked corners draw the same arc. The value the previous release shipped: a subtle round,
+/// at most a sixth of the strip's height.
+pub const CARD_RADIUS: f32 = 6.0;
 
 /// FilmCraft's craft-ui theme: the suite's default theme with FilmCraft's own panel colour
 /// pinned over its surfaces — craft-ui frames every group and floating window in
@@ -27,6 +28,7 @@ pub fn craft_theme(t: &Tokens) -> Arc<craft_theme::ThemeDef> {
     let mut def =
         craft_theme::builtins().iter().find(|def| def.id.as_str() == craft_theme::SUITE_DEFAULT).cloned().unwrap_or_else(|| craft_theme::builtins()[0].clone());
     let panel = craft_theme::Rgba([t.panel_bg.r(), t.panel_bg.g(), t.panel_bg.b(), 255]);
+    let line = craft_theme::Rgba([t.separator.r(), t.separator.g(), t.separator.b(), 255]);
     for token in [
         craft_theme::ColorToken::SurfacePanel,
         // the dock's tab strips and group bands: craft-ui paints them from the theme's own
@@ -35,10 +37,16 @@ pub fn craft_theme(t: &Tokens) -> Arc<craft_theme::ThemeDef> {
         craft_theme::ColorToken::SurfaceBackground,
         craft_theme::ColorToken::SurfaceChrome,
         craft_theme::ColorToken::SurfaceCanvas,
+        // every frame craft-ui strokes — a docked group's square card frame above all, whose
+        // own grey would stand between the card and the corner pass's outline: the separator
+        // colour is the outline's own, so the frame and the pass read as one edge
+        craft_theme::ColorToken::LineBorder,
     ] {
         def.pins.dark.colors.insert(token, panel);
         def.pins.light.colors.insert(token, panel);
     }
+    def.pins.dark.colors.insert(craft_theme::ColorToken::LineBorder, line);
+    def.pins.light.colors.insert(craft_theme::ColorToken::LineBorder, line);
     def.shape = Some(craft_theme::ShapeSeed {
         radius: Some(craft_theme::RadiusSet { sm: 2.0, control: 4.0, surface: CARD_RADIUS, window: 12.0, panel: CARD_RADIUS, button: 999.0, pill: 999.0 }),
         radius_offset: None,

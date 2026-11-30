@@ -23,8 +23,8 @@ use serde_json::{Value, json};
 
 use crate::dock::{self, LayoutExt as _, PanelKind, SeqAction, SeqTabs};
 use crate::icons::{self, Icon};
-use crate::theme::PANEL_STRIP;
 use crate::theme::Tokens;
+use crate::theme::{CARD_RADIUS, PANEL_STRIP};
 use crate::{FilmcraftApp, panels};
 
 /// Where each panel body was drawn last frame, and on which layer.
@@ -32,10 +32,11 @@ fn bodies_id() -> egui::Id {
     egui::Id::unique("filmcraft-dock-bodies")
 }
 
-/// One panel body drawn this pass: its panel, its rect, the layer it was painted on, the viewport
+/// One panel body drawn this pass: its panel, its rect, the group's frame rect (the tab strip
+/// plus the body — the card the corner pass rounds), the layer it was painted on, the viewport
 /// that pass belongs to, and the colour that surrounds its group's card — the dock background
 /// (the seam colour) for a docked group, the panel colour for a floating window's.
-type BodyAt = (PanelKind, Rect, egui::LayerId, egui::ViewportId, egui::Color32);
+type BodyAt = (PanelKind, Rect, Rect, egui::LayerId, egui::ViewportId, egui::Color32);
 
 /// The dock area's gesture sources of the last pass, as automation elements.
 fn sources_id() -> egui::Id {
@@ -360,7 +361,7 @@ impl FilmcraftApp {
             return false;
         }
         let Some(bodies) = ctx.data(|data| data.get_temp::<Vec<BodyAt>>(bodies_id())) else { return true };
-        let Some((_, _, timeline, _, _)) = bodies.iter().find(|(panel, rect, _, _, _)| *panel == PanelKind::Timeline && rect.contains(pos)) else {
+        let Some((_, _, _, timeline, _, _)) = bodies.iter().find(|(panel, rect, _, _, _, _)| *panel == PanelKind::Timeline && rect.contains(pos)) else {
             return false;
         };
         let layers = ctx.memory(|memory| memory.layer_ids().collect::<Vec<_>>());
@@ -369,7 +370,7 @@ impl FilmcraftApp {
         // A body drawn last frame on a layer above the Timeline's, of a panel that still floats: its
         // window covers `pos` from its grip down to the bottom of its body. A window closed or
         // docked since covers nothing.
-        !bodies.iter().any(|(panel, rect, layer, _, _)| {
+        !bodies.iter().any(|(panel, rect, _, layer, _, _)| {
             if *panel == PanelKind::Timeline || layer == timeline || rank(layer) <= rank(timeline) {
                 return false;
             }
@@ -480,7 +481,9 @@ impl FilmcraftApp {
         // surrounding the card and draws one rounded outline, in the focus colour where the
         // focused panel sits. This pass's bodies are this viewport's, so a native window's
         // cards round in its own pass, at its own coordinates.
-        paint_rounded_cards(&ctx, &panels.bodies, &t, focused);
+        let bodies = std::mem::take(&mut panels.bodies);
+        paint_rounded_cards(&ctx, &bodies, &t, focused);
+        panels.bodies = bodies;
         let FilmPanels { seq_actions, mut menu, seq_menu_viewport, bodies, pressed, .. } = panels;
         self.dock_specs = specs;
         ctx.data_mut(|data| data.insert_temp(bodies_id(), bodies));
@@ -677,6 +680,32 @@ impl FilmPanels<'_> {
             ui.disable();
         }
     }
+
+    /// The ≡ panel menu button at the strip's right end of the group whose body is showing:
+    /// the menu is FilmCraft's own (the Timeline's Close Panel keeps the sequence, Maximize
+    /// Frame, Restore Workspace, the panel's own items), so the button is drawn here in the
+    /// body's pass and not in the header hook, where v0.21.0 would lay it out before the tab
+    /// strip, at the strip's left. A card too narrow to carry both the button and the grip
+    /// band (the tool rails) shows no button: its menu is a tab's context menu away.
+    fn menu_button(&mut self, panel: PanelKind, card: Rect, ui: &mut egui::Ui) {
+        if !card.is_finite() || card.width() < MENU_W * 3.0 || card.height() < PANEL_STRIP * 2.0 {
+            return;
+        }
+        let strip = Rect::from_min_max(card.min, egui::pos2(card.max.x, (card.min.y + PANEL_STRIP).min(card.max.y)));
+        let menu = Rect::from_min_max(egui::pos2((strip.max.x - MENU_W).max(strip.min.x), strip.min.y), strip.max);
+        let rect = Rect::from_center_size(menu.center(), vec2(18.0, 18.0));
+        let response = ui.interact(rect, egui::Id::unique(("panel-menu-button", panel.id())), Sense::click());
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, response.enabled(), "panel menu"));
+        self.app.auto.add_response(&format!("panel.menu.{}", panel.id()), &response, "panel menu");
+        let t = self.tokens;
+        let color = if response.hovered() { t.tab_text_active } else { t.tab_text };
+        icons::paint(ui.painter(), Rect::from_center_size(rect.center(), vec2(16.0, 16.0)), Icon::Hamburger, color);
+        dock::paint_widget_focus(ui.painter(), &response, &t);
+        if response.clicked() {
+            self.app.ui.focused = panel;
+            self.menu = Some((panel, rect.left_bottom(), ui.ctx().viewport_id()));
+        }
+    }
 }
 
 impl DockPanels<PanelKind> for FilmPanels<'_> {
@@ -704,7 +733,12 @@ impl DockPanels<PanelKind> for FilmPanels<'_> {
         let viewport = ui.ctx().viewport_id();
         let floating = viewport != egui::ViewportId::ROOT || ui.layer_id().order == egui::Order::Middle;
         let surround = if floating { t.panel_bg } else { t.app_bg };
-        self.bodies.push((*panel, rect, ui.layer_id(), viewport, surround));
+        // The group's frame rect — the tab strip plus the body, one card — is the body's clip:
+        // craft-ui clips a group's children to the group, the panel padding and all. The card
+        // pass rounds THIS rect, not the padded body it was handed, so the card meets the strip's
+        // top and the group's sides whatever padding the panel's body sits under.
+        let frame = ui.clip_rect();
+        self.bodies.push((*panel, rect, frame, ui.layer_id(), viewport, surround));
         // A panel in its own OS window draws in that window's coordinates: its automation
         // elements carry the window so they are not matched against main-window points.
         if viewport != egui::ViewportId::ROOT && !self.menu_windows.contains(&viewport) {
@@ -713,6 +747,14 @@ impl DockPanels<PanelKind> for FilmPanels<'_> {
         }
         self.app.auto.viewport = viewport;
         self.app.auto.add(&format!("panel.{}", panel.id()), rect, panel.title());
+        // The ≡ panel menu button ends the strip, over the grip band: drawn and interacted
+        // with here, in the body's own pass — where the element carries its window and the
+        // click opens the menu there — and registered after the whole header (the tabs, the
+        // band), so it takes the pointer off the band under it; the band and the strip's
+        // empty room still drag the group. v0.21.0 lays the host's header items out before
+        // the tab strip, at the strip's left; this is the strip's right end, where the
+        // button belongs.
+        self.menu_button(*panel, frame, ui);
         if ui.input(|i| i.pointer.any_pressed()) && ui.rect_contains_pointer(rect) {
             self.pressed = Some(*panel);
         }
@@ -738,47 +780,39 @@ impl DockPanels<PanelKind> for FilmPanels<'_> {
         ui.allocate_rect(rect, Sense::hover());
     }
 
-    /// The Timeline's sequence tabs while the Timeline is shown, then the ≡ panel menu of the
-    /// group's shown panel. The sequence tabs take at most two thirds of the room, so the group's
-    /// own tabs keep some; past that they scroll into their » list.
+    /// The Timeline's sequence tabs while the Timeline is shown; the group's own tabs follow
+    /// them. The sequence tabs take at most two thirds of the room, so the group's own tabs
+    /// keep some; past that they scroll into their » list. The ≡ panel menu button is not
+    /// here — v0.21.0 lays the host's header items out before the tab strip, at the strip's
+    /// left — it draws in [`FilmPanels::menu_button`] at the strip's right end instead.
     fn group_header(&mut self, panels: &[PanelKind], active: usize, ui: &mut egui::Ui, _cx: &mut BodyCx<'_>) {
         let Some(active) = panels.get(active).copied() else { return };
-        crate::framework::app_style(ui);
-        let t = self.tokens;
         let sequences = active == PanelKind::Timeline && !self.seqs.open.is_empty();
-        let width = if sequences { (self.seq_width + MENU_W).min(ui.available_width() * 2.0 / 3.0).max(MENU_W) } else { MENU_W };
-        let (header, _) = ui.allocate_exact_size(vec2(width, t.tab_h), Sense::hover());
         // A sizing pass only measures the header: its widgets and their elements are the shown pass's.
         if ui.is_sizing_pass() {
             return;
         }
+        // Every group's header is blocked while a prompt holds the app, the header's own items
+        // or not: the tabs, the band and the strip's drag are the group's, not the body's.
         self.block_native(ui);
-        // A press on the header's own widgets (a sequence tab, the ≡ button) is no press on the
-        // group's surface in next, so the group does not take the focus: the app focuses the
-        // group's shown panel itself, as a press anywhere in the group did in production.
+        if !sequences {
+            return;
+        }
+        crate::framework::app_style(ui);
+        let t = self.tokens;
+        let width = self.seq_width.min(ui.available_width() * 2.0 / 3.0);
+        let (header, _) = ui.allocate_exact_size(vec2(width, t.tab_h), Sense::hover());
+        // A press on a sequence tab is no press on the group's surface in next, so the group
+        // does not take the focus: the app focuses the group's shown panel itself, as a press
+        // anywhere in the group did in production.
         if ui.input(|i| i.pointer.any_pressed()) && ui.rect_contains_pointer(header) {
             self.pressed = Some(active);
         }
-        let menu = Rect::from_min_max(egui::pos2((header.max.x - MENU_W).max(header.min.x), header.min.y), header.max);
-        if sequences {
-            let strip = Rect::from_min_max(header.min, egui::pos2(menu.min.x, header.max.y));
-            let actions = dock::sequence_tabs(ui, strip, &self.seqs, &t, &mut self.app.auto);
-            if actions.iter().any(|a| matches!(a, SeqAction::Menu(..))) {
-                self.seq_menu_viewport = ui.ctx().viewport_id();
-            }
-            self.seq_actions.extend(actions);
+        let actions = dock::sequence_tabs(ui, header, &self.seqs, &t, &mut self.app.auto);
+        if actions.iter().any(|a| matches!(a, SeqAction::Menu(..))) {
+            self.seq_menu_viewport = ui.ctx().viewport_id();
         }
-        let rect = Rect::from_center_size(menu.center(), vec2(18.0, 18.0));
-        let response = ui.interact(rect, egui::Id::unique(("panel-menu-button", active.id())), Sense::click());
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, response.enabled(), "panel menu"));
-        self.app.auto.add_response(&format!("panel.menu.{}", active.id()), &response, "panel menu");
-        let color = if response.hovered() { t.tab_text_active } else { t.tab_text };
-        icons::paint(ui.painter(), Rect::from_center_size(rect.center(), vec2(16.0, 16.0)), Icon::Hamburger, color);
-        dock::paint_widget_focus(ui.painter(), &response, &t);
-        if response.clicked() {
-            self.app.ui.focused = active;
-            self.menu = Some((active, rect.left_bottom(), ui.ctx().viewport_id()));
-        }
+        self.seq_actions.extend(actions);
     }
 }
 
@@ -801,25 +835,19 @@ fn tab_group(layout: &Layout<PanelKind>, panel: PanelKind) -> Option<Vec<PanelKi
     layout.root.as_ref().and_then(|root| find(root, panel))
 }
 
-/// Corner radius of a docked panel's card: the tab strip and body craft-ui frames as one
-/// rectangle. At most half the card's narrower side, so a degenerately small group stays a plain
-/// rectangle instead of turning into a pill. Pronounced on purpose — FilmCraft's own visual
-/// language, and the reason the craft theme's own `radius.panel` is pinned to the same value.
-const CARD_RADIUS: f32 = 10.0;
-
 /// Quarter-arc segments per rounded corner. The outline passes through the same sample points
 /// the corner masks stop at, so any finer only smooths the polyline both share.
 const ARC_STEPS: usize = 5;
 
 /// Rounds every group card drawn in this viewport's pass: the square corners craft-ui framed
 /// are masked back to the colour surrounding the card and the outline and the focused panel's
-/// ring follow the same arc. The strip is the tab strip's height (the card is the strip plus the
-/// body below it); each body carries the layer it was painted on and that surrounding colour,
-/// so a floating group is rounded on its own layer against the floating background, below the
-/// window chrome above it.
+/// ring follow the same arc. Each body carries its group's frame rect — the tab strip plus the
+/// body — with the layer it was painted on and that surrounding colour, so a floating group
+/// is rounded on its own layer against the floating background, below the window chrome above
+/// it.
 fn paint_rounded_cards(ctx: &egui::Context, bodies: &[BodyAt], t: &Tokens, focused: PanelKind) {
-    for (panel, rect, layer, _viewport, surround) in bodies {
-        let card = Rect::from_min_max(egui::pos2(rect.min.x, rect.min.y - PANEL_STRIP), rect.max);
+    for (panel, _rect, frame, layer, _viewport, surround) in bodies {
+        let card = *frame;
         if !card.is_finite() || card.width() < 2.0 || card.height() < 2.0 {
             continue;
         }
