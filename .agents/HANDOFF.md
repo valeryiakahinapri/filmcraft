@@ -8,6 +8,43 @@ guidance.
 
 ## Published state
 
+- **This round (2026-11-30): the corner/menu revert and its release.** The user found the 10 pt
+  corner re-port of the v0.21.0 round broken ("extremely broken and not acceptable") and the ≡
+  panel-menu button left-bound and dead. `main` at `6bd9fa2d` reverts both, measured and fixed
+  (the commit message carries the full post-mortem): the card pass measures the group's frame —
+  the body's clip rect, strip plus body — so the outline traces the strip top whatever the panel
+  padding; `line.border` is pinned to the separator colour so the group's own frame and the
+  pass's outline read as one edge; the radius is back to 6 pt; and the ≡ button draws in the
+  body's own pass at the strip's RIGHT end (registered after the whole header, so it takes the
+  pointer off the grip band beneath it), with no button on the 48 pt rails. The black seam
+  header stays, as asked. Gates: ui-egui lib 411, the full it suite in module batches, wasm
+  clippy, fmt, and a new card-geometry regression test (`tests/it/card_geometry_ui.rs`) pinning
+  the card to the strip top and the button to the strip end.
+- **Released: `build-20261130-6bd9fa2d` (local web-only build, still version 0.21.0).** Assets
+  `filmcraft-web-0.21.0.zip` / `filmcraft_web_bg.wasm.br` / `SHA-256SUMS.txt`, asset digests
+  verified against the local files. Same disclosed `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16`
+  deviation — wasm 58,901,651 bytes (14,676,465 as `.br`). The preview `public/filmcraft/`
+  serves this build (wasm sha `fe5d7adb…`).
+- **The sandbox rollback incident — read before touching scrub code.** The session that built
+  this bundle had also written a first scrub-latency pass (a unified scrub latch so scrub-driven
+  updates apply once per UI pass instead of at every setter; the monitor's drag bar routed
+  through the same web scrub gating as timeline drags; a tick-based pump budget; the
+  effect/transition control sites on the same latch). The wasm was built with those edits in the
+  tree, and the session was interrupted and the sandbox rolled back to a pre-v0.21.0 snapshot
+  before they were committed — **that source is lost**. The released bundle therefore carries
+  the scrub pass beyond the tagged commit (disclosed in the release body); the working tree at
+  `6bd9fa2d` does NOT contain it. First task of the scrub round: redo the source as a real
+  commit from the design above, then continue the profiling.
+- This round's artifact validation on the shipped bundle: byte-verified build → zip → GitHub
+  upload (digests match) → preview; then in headless Chromium (still no WebGPU —
+  SwiftShader-WebGPU would not come up in the container even with `--enable-unsafe-swiftshader
+  --enable-features=Vulkan` on Chrome 143 and 158): the wasm instantiates, the no-adapter path
+  degrades gracefully, the bridge catalog is the same 748 commands, and an engine smoke ran
+  clean — import of a real ffmpeg-made H.264+AAC clip, `file.newSequenceFromClip`, a 40-step
+  `playhead.set` scrub with 10 `renderFrame`s (avg 23.4 ms/render after a 74 ms first seek),
+  `benchmarkDecode` at 345 fps for 96 frames (software H.264, 640×360, `h264Threads: 1`), and
+  `perf.stats` sane (133 frames decoded; cache hit rate 1.9 % across 107 requests on random
+  scrub — seeks, not throughput, dominate). Those numbers are the scrub round's baseline.
 - **This round (2026-11-29): the pinned v0.21.0 rebase and the style/layout feedback.** `main`
   merges upstream release tag `v0.21.0` (the operating rule — release tags only, never a
   nightly or a random master commit — is in CONTEXT.md and the wasm-toolchain skill) and keeps
@@ -124,22 +161,32 @@ fix them — the +23-commit upstream drift this fork has not taken is the first 
 
 ## Immediate seam for the next session
 
-1. The CI dispatch is a dud until billing is fixed: the tag `build-20261129-4ef6eb94` was
-   pushed with Actions showing `enabled`, but no workflow run was created (nothing has run
-   since 2026-11-26 18:59 UTC). Once the account can start jobs again, push a fresh
-   `build-*` tag — that release supersedes the local `build-20261129-c00d5fcf` web build with
-   the profile-exact bundle plus the macOS universal DMG. Last round's runner caveats still
-   apply — macos-15 queue windows, "Re-run failed jobs" until a runner lands; macos-14 is
-   retired, macos-15-large is unavailable to the account. The merge's clearing of the 16
-   drift failures also only becomes CI-visible then.
-2. The preview serves the released v0.21.0 bytes (hash-verified through the whole chain) at
-   `:3000/filmcraft/index.html` with Caddy `:81` proxying to it; the sandbox boot script
-   restarts the dev server on recycle, and `index.html`'s `?v=` cache-bust rotates with every
-   build. `public/filmcraft/` is the only preview dependency.
-3. The 16 pre-existing upstream-drift failures are GONE — the pinned v0.21.0 merge cleared
-   them all (full it suite green: 883 passed, 9 shot-only ignored). The old decision between
-   rebasing and fixing forward is resolved.
-4. Keep the still-open earlier goal in mind: a genuinely hosted web app/cloud workspace demo.
+1. **The scrub round is the standing user request.** First redo the lost scrub-latency source as
+   a real commit (design in the rollback-incidents bullet above: the unified latch, the monitor
+   drag bar behind the timeline's web scrub gating, the pump tick budget, the effect/transition
+   sites; `scrub_tick` runs once per pass — that is where the latch belongs). Then the deep
+   profiling the user asked for: 480p proxy evaluation (`benchmarkDecode` says software decode
+   is not the bottleneck at proxy scale — 345 fps at 640×360 — but `FrameRequest.scale` is
+   ignored by the H.264 decode path, so half-res requests still pay full 1080p decode), tick
+   budgeting, and real-time audio preview off by default on the web (as an option). Measure with
+   the bridge's `benchmarkDecode` + `perf.stats` (decodeMs p50/p95, playheadFrame, monitor
+   fps/frameMs) and ffmpeg-generated media; the baselines from this round's smoke are recorded
+   above.
+2. The CI dispatch remains a dud until billing is fixed: a fresh `build-20261130-<handoff-sha>`
+   tag is pushed with this round's handoff commit. No workflow run has been created for any push
+   since 2026-11-26 18:59 UTC despite Actions reporting `enabled`. Once the account can start
+   jobs again, that release supersedes the local web builds with the profile-exact bundle plus
+   the macOS universal DMG. Last round's runner caveats still apply — macos-15 queue windows,
+   "Re-run failed jobs" until a runner lands.
+3. The preview serves the released `build-20261130-6bd9fa2d` bytes at `:3000/filmcraft/index.html`
+   with Caddy `:81` proxying to it; the sandbox boot script restarts the dev server on recycle,
+   and `index.html`'s `?v=` cache-bust rotates with every build. Only the build outputs rotate in
+   `public/filmcraft/` per round; the packaging statics (HOSTING.md and friends) live in the
+   release zips — the preview's HOSTING.md was refreshed to the 6bd9fa2d packaging version this
+   round.
+4. The 16 pre-existing upstream-drift failures are GONE — the pinned v0.21.0 merge cleared
+   them all (full it suite green at the merge: 883 passed, 9 shot-only ignored).
+5. Keep the still-open earlier goal in mind: a genuinely hosted web app/cloud workspace demo.
    The cloud PoC is loopback-only and unauthenticated; it is not suitable for public exposure.
    Keep headless work distinct from desktop GUI work.
 
