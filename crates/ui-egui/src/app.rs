@@ -283,7 +283,9 @@ impl FilmcraftApp {
         // — the Timeline ruler, a monitor's scrub bar, a dragged timecode, the Effect Controls and
         // Transition lanes — so the pump's budget shrinks for all of them, not just the ruler.
         let web_scrubbing = cfg!(target_arch = "wasm32") && self.scrubbing();
-        self.frames.pump(frame_pump_budget(self.playback.playing, web_scrubbing));
+        // while the drag is live, background work (thumbnails) waits: the budget goes to the
+        // frames on screen, and the release pass drains what queued up
+        self.frames.pump(frame_pump_budget(self.playback.playing, web_scrubbing), web_scrubbing);
         self.session.poll_persistence();
         panels::trim_monitor::advance_at(self, now);
         if self.session.trim_play.active() {

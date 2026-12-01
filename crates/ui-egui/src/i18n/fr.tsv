@@ -3750,3 +3750,6 @@
 	Toggle Color Grading Section	Activer ou désactiver une section d’étalonnage
 	Color Grading Section	Section d’étalonnage
 	Read Video Scopes	Lire les oscilloscopes vidéo
+	Create 480p proxies on import	Créer des proxys 480p à l'importation
+	Fast scrub preview (proxies, no effects)	Aperçu rapide au défilement (proxys, sans effets)
+	Imported movies queue an H.264 480p proxy (media already at 480p or smaller is skipped). While the pointer scrubs, the Program preview reads attached proxies and skips standard effects; the paused picture, playback and export always use full-resolution media. The browser build turns both on by default.	Les films importés mettent un proxy H.264 480p en file d'attente (les médias déjà en 480p ou moins sont ignorés). Pendant le défilement au pointeur, l'aperçu Programme lit les proxys attachés et ignore les effets standard ; l'image en pause, la lecture et l'exportation utilisent toujours des médias en pleine résolution. La version navigateur active les deux par défaut.

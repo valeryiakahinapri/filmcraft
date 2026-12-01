@@ -3768,3 +3768,6 @@
 	Toggle Color Grading Section	カラーグレーディングのセクションを切り替え
 	Color Grading Section	カラーグレーディングのセクション
 	Read Video Scopes	ビデオスコープを読み取る
+	Create 480p proxies on import	読み込み時に480pプロキシを作成
+	Fast scrub preview (proxies, no effects)	高速スクラブプレビュー（プロキシ、エフェクトなし）
+	Imported movies queue an H.264 480p proxy (media already at 480p or smaller is skipped). While the pointer scrubs, the Program preview reads attached proxies and skips standard effects; the paused picture, playback and export always use full-resolution media. The browser build turns both on by default.	読み込んだ動画はH.264 480pプロキシの生成をキューに入れます（すでに480p以下のメディアはスキップされます）。ポインターでスクラブしている間、プログラムプレビューは割り当てられたプロキシを読み込み、標準エフェクトをスキップします。静止画・再生・書き出しは常にフル解像度のメディアを使用します。ブラウザ版では両方が既定でオンになります。

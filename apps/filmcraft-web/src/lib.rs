@@ -110,8 +110,12 @@ impl eframe::App for WebApp {
             f(self, ctx);
         }
         self.app.logic_inner(ctx);
-        // exports advance between frames (no threads)
-        if self.app.session.pump_jobs(std::time::Duration::from_millis(30)) {
+        // Exports and proxy transcodes advance between frames (no threads). While a scrub drag
+        // is live they step nothing at all — the whole pass goes to input, the frames on screen
+        // and painting — and resume on the release pass; otherwise a small budget per pass keeps
+        // the app at its frame rate while they run (the encode is the same total work either way).
+        let stepped_budget = if self.app.scrubbing() { std::time::Duration::ZERO } else { std::time::Duration::from_millis(12) };
+        if self.app.session.pump_jobs(stepped_budget) {
             ctx.request_repaint();
         }
         // In host mode: files written this frame (commands, exports) go to the host, and it
@@ -198,6 +202,11 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
                 }
                 webcodecs::install();
                 let mut session = Session::new(Arc::new(fs::WebServices));
+                // This build's web defaults (Preferences ▸ Media can turn either off for the
+                // session): imported movies get an automatic 480p proxy, and scrub previews run
+                // through proxies with effects off — the scrub-latency workflow this build ships.
+                session.prefs.media.auto_proxies = true;
+                session.prefs.media.scrub_preview = true;
                 let mut toast = None;
                 if let Some((name, bytes)) = recovered {
                     let path = format!("/recovered/{name}");

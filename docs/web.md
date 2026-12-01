@@ -140,14 +140,65 @@ safe removal candidates without further call-graph and feature analysis.
 
 While a scrub drag is live — the Timeline ruler, a monitor's scrub bar or playhead handle, a
 dragged timecode, or the Effect Controls / Transition lanes; all of these note one shared scrub
-latch that `scrub_tick` ages once per UI pass — the browser requests Program preview frames no
-more often than 15 fps and caps their resolution at one half. It gives each cooperative
-frame-pump pass a 6 ms budget so input and painting can proceed; on release it immediately
-requests the normal paused resolution. A click that only seeks once does not latch: it keeps its
-single full-quality request. Audio
-scrubbing is disabled in the browser to avoid mixing audio on the UI thread while dragging.
+latch that `scrub_tick` ages once per UI pass — the browser pulls every lever it has at once:
+
+- Program preview frames are requested no more often than 15 fps, at one half of the paused
+  resolution, and the cooperative frame pump gets a 6 ms budget so input and painting can
+  proceed; on release it immediately requests the normal paused resolution. A click that only
+  seeks once does not latch: it keeps its single full-quality request.
+- Background frame work (the Project panel's, Timeline's and Media Browser's thumbnails) stays
+  queued for the pump's whole budget while the drag is live, so the budget goes to the frames on
+  screen; it drains on the release pass.
+- Stepped jobs (exports, proxy transcodes) step nothing while the drag is live (`pump_jobs` gets
+  a zero budget), so the whole pass goes to input, the frames on screen and painting; they
+  resume on the release pass. Otherwise they run with a 12 ms-per-pass budget, so the app keeps
+  its frame rate while they work.
+- Audio scrubbing is disabled in the browser to avoid mixing audio on the UI thread while
+  dragging, and the audio meters are idle while paused, so a scrub pass mixes nothing.
+
 The optional Noto Serif face is not bundled for the web; unknown or unavailable families fall back
 to Inter, while native builds retain all bundled fonts.
+
+### 480p proxies
+
+The profiling test (`crates/codecs/tests/h264_scale_profiling.rs`) pinned down why scrubbing a
+1080p clip costs what it does: `FrameRequest.scale` does not reach the H.264 decoder, so a
+half-resolution preview request still decodes the full frame (10.50 ms/frame at 1080p, 10.58 ms
+when asked for half — and it returns 1920×1080, which the test asserts), while a real 480p file
+decodes at 2.35 ms/frame, 4.47× cheaper. A proxy therefore has to be a separate asset, not a
+scale hint; this build ships that pipeline:
+
+- **Create.** `media.createProxies` works on the web. The transcode runs as a stepped job the UI
+  thread advances between frames (`Session::pump_jobs`, one `Exporter` per clip, one job id for
+  the whole batch, a task that fails or is cancelled keeps the outputs already made), writing
+  each finished proxy into the virtual file table under `/proxies` through `Services::write_file` —
+  the same in-memory path exports take. The `h264_480p` preset fits the picture within 480
+  even-sized lines (H.264 4:2:0 chroma needs both sides even); media already at or under that is
+  skipped with a reason, and `media.attachProxies`' checks (duration within one frame, same frame
+  rate) apply to generated proxies exactly as to attached ones.
+- **Automatic.** Preferences ▸ Media ▸ “Create 480p proxies on import” (on by default in this
+  build) queues the proxy when an imported movie needs one. The proxy is named by its source's
+  identity — `<stem>_Proxy <size>-<mtime>.mp4` — so re-importing the same file attaches the
+  existing proxy instead of transcoding again, while a changed file's stale copies are evicted
+  from OPFS and the file table. Proxies are mirrored into OPFS (`proxies/`) and restored at
+  start-up under the paths a recovered project references; they are never offered as downloads.
+  The cloud import attaches its own server-side proxy and suppresses the local one for that
+  import.
+- **Scrub-only or everywhere.** Preferences ▸ Media ▸ “Fast scrub preview (proxies, no effects)”
+  (on by default in this build) keys each Program frame requested during a scrub drag as a *scrub
+  preview*: attached proxies are read whatever the monitors' Toggle Proxies button says
+  (`MediaPool::proxy_provider`, `ProxyUse::Forced`), and standard effects are skipped, so the drag
+  pays a 480p decode and a bare composite — a single placed clip takes the direct
+  `to_opaque_srgb8` path without the float picture. Scrub previews have their own cache keys
+  (like draft frames), so the paused picture, playback, an export or a render never shows one; the
+  release pass asks for the full-quality frame under its ordinary key. The monitors' Toggle
+  Proxies button (Preferences ▸ Media ▸ Enable proxies) remains the *everywhere* switch: with it
+  on, every monitor frame, playback included, reads attached proxies.
+
+The two settings are the two ways the workflow can be applied — 480p everywhere for the whole
+editing experience, or only while scrubbing — and both can simply be turned off; with them off
+(or with no proxy attached) the paused picture, playback and export always use full-resolution
+media, which is what export does in any case.
 
 ## `window.filmcraft`: the agent / test API
 

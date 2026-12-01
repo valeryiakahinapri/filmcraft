@@ -3751,3 +3751,6 @@
 	Toggle Color Grading Section	Växla färggraderingsavsnitt
 	Color Grading Section	Färggraderingsavsnitt
 	Read Video Scopes	Läs av videoskop
+	Create 480p proxies on import	Skapa 480p-proxyer vid import
+	Fast scrub preview (proxies, no effects)	Snabb förhandsvisning vid skrubbning (proxyer, utan effekter)
+	Imported movies queue an H.264 480p proxy (media already at 480p or smaller is skipped). While the pointer scrubs, the Program preview reads attached proxies and skips standard effects; the paused picture, playback and export always use full-resolution media. The browser build turns both on by default.	Importerade filmer köar en H.264-480p-proxy (media som redan är 480p eller mindre hoppas över). Medan pekaren skrubbar läser programförhandsvisningen kopplade proxyer och hoppar över standardeffekter; den pausade bilden, uppspelning och export använder alltid media i full upplösning. Webbuilden slår på båda som standard.

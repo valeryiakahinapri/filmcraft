@@ -605,9 +605,65 @@ pub struct Session {
 pub struct SteppedJob {
     pub job: u64,
     pub exporter: filmcraft_export::Exporter,
-    pub provider: media_pool::PoolProvider,
+    pub provider: SteppedProvider,
     pub progress: Arc<filmcraft_export::Progress>,
     pub result: Arc<std::sync::Mutex<Option<std::result::Result<filmcraft_export::Report, String>>>>,
+    /// The rest of a chained job (proxy creation on a host without threads: one task per clip
+    /// under one job id). Called with each finished task's report, it applies the output and
+    /// returns the next task's exporter and provider, or `None` when the job itself is finished —
+    /// then the continuation has already set the aggregate result and `finished` itself.
+    pub next: Option<NextTask>,
+}
+
+/// The continuation of a chained [`SteppedJob`]: apply the finished task, start the next. A
+/// continuation that starts another task returns the next continuation with it (it has consumed
+/// itself — a plain `FnOnce` cannot otherwise be re-queued), so the job keeps its remaining work
+/// across `pump_jobs` calls.
+pub struct NextTask(Box<dyn FnOnce(filmcraft_export::Report) -> std::result::Result<ChainStep, String> + Send>);
+
+/// What a [`NextTask`] hands back: the next task's exporter and provider, and the continuation
+/// after it. `None`: the job itself is finished, and the continuation has already set the
+/// aggregate result and `finished` itself.
+pub type ChainStep = Option<(filmcraft_export::Exporter, SteppedProvider, NextTask)>;
+
+impl NextTask {
+    fn call(self, r: filmcraft_export::Report) -> std::result::Result<ChainStep, String> {
+        (self.0)(r)
+    }
+}
+
+/// One media source under one item id: the provider a proxy transcode's temporary project reads
+/// (the temp project's item ids are unrelated to the session's, so the pool cannot serve it).
+pub struct SingleSource {
+    pub item: ItemId,
+    pub src: filmcraft_media::SharedSource,
+}
+
+/// The source provider of a [`SteppedJob`]: the session pool (an export), or the one source a
+/// transcode's temporary project reads.
+pub enum SteppedProvider {
+    Pool(media_pool::PoolProvider),
+    One(SingleSource),
+}
+
+impl filmcraft_render::SourceProvider for SteppedProvider {
+    fn source(&self, item: ItemId) -> Option<filmcraft_media::SharedSource> {
+        match self {
+            SteppedProvider::Pool(p) => p.source(item),
+            SteppedProvider::One(s) => (s.item == item).then(|| s.src.clone()),
+        }
+    }
+}
+
+impl SteppedProvider {
+    /// The offline items a pool provider recorded ([`media_pool::PoolProvider::offline_used`]);
+    /// a single-source transcode records none.
+    pub fn offline_used(&self) -> Vec<media_pool::OfflineMedia> {
+        match self {
+            SteppedProvider::Pool(p) => p.offline_used(),
+            SteppedProvider::One(_) => Vec::new(),
+        }
+    }
 }
 
 /// A background job with shared progress.
@@ -697,10 +753,14 @@ impl Session {
         }
     }
 
-    /// Advance stepped jobs ([`SteppedJob`]) for up to `budget` (at least one step). Returns
-    /// whether jobs remain. A job whose media is still loading waits for the next call.
+    /// Advance stepped jobs ([`SteppedJob`]) for up to `budget` (at least one step, unless the
+    /// budget is zero: a scrub drag then steps nothing, and the jobs wait for the release pass).
+    /// Returns whether jobs remain. A job whose media is still loading waits for the next call.
     pub fn pump_jobs(&mut self, budget: std::time::Duration) -> bool {
         export_tools::pump_queue(self, false);
+        if budget.is_zero() {
+            return !self.stepped.is_empty() || self.export_queue.is_active();
+        }
         let t0 = web_time::Instant::now();
         while let Some(j) = self.stepped.first_mut() {
             match j.exporter.step(&j.provider, &j.progress) {
@@ -712,8 +772,36 @@ impl Session {
                     // empty `offlineMedia` (CLI parity); record them like the native path does.
                     let offline = self.export_offline.entry(j.job).or_default().clone();
                     *offline.lock().unwrap_or_else(|e| e.into_inner()) = j.provider.offline_used();
-                    *j.result.lock().unwrap_or_else(|e| e.into_inner()) = Some(Ok(r));
-                    self.stepped.remove(0);
+                    if let Some(next) = j.next.take() {
+                        // a chained job (proxies): the task's output is the continuation's to
+                        // apply, and the next task keeps the job running on the same id
+                        match next.call(r) {
+                            Ok(Some((exporter, provider, chain))) => {
+                                j.exporter = exporter;
+                                j.provider = provider;
+                                j.next = Some(chain);
+                                // the finished Exporter set it; the job is not done yet
+                                j.progress.finished.store(false, std::sync::atomic::Ordering::Relaxed);
+                                if t0.elapsed() >= budget {
+                                    break;
+                                }
+                                continue;
+                            }
+                            Ok(None) => {
+                                self.stepped.remove(0);
+                            }
+                            Err(e) => {
+                                let e = e.to_string();
+                                *j.progress.error.lock().unwrap_or_else(|x| x.into_inner()) = Some(e.clone());
+                                j.progress.finished.store(true, std::sync::atomic::Ordering::Relaxed);
+                                *j.result.lock().unwrap_or_else(|x| x.into_inner()) = Some(Err(e));
+                                self.stepped.remove(0);
+                            }
+                        }
+                    } else {
+                        *j.result.lock().unwrap_or_else(|e| e.into_inner()) = Some(Ok(r));
+                        self.stepped.remove(0);
+                    }
                 }
                 Err(e) => {
                     let offline = self.export_offline.entry(j.job).or_default().clone();

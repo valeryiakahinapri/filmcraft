@@ -38,6 +38,16 @@ fn web_scrubbing(app: &FilmcraftApp, which: Which) -> bool {
     cfg!(target_arch = "wasm32") && which == Which::Program && app.scrubbing()
 }
 
+/// Whether this pass's Program frame is a *scrub preview* ([`FrameKey::scrub`], the
+/// "fast scrub preview" preference): the pointer drags the playhead on any scrub surface, so the
+/// frame is keyed apart — attached proxies read whatever the toggle says, standard effects are
+/// skipped — and the release pass asks for the full-quality frame under its ordinary key. Unlike
+/// the web-only refresh gating above, this works on every platform; it is simply off until the
+/// preference says otherwise.
+fn scrub_preview(app: &FilmcraftApp, which: Which) -> bool {
+    which == Which::Program && app.scrubbing() && app.session.prefs.media.scrub_preview
+}
+
 fn request_frame_due(ctx: &egui::Context, which: Which, web_scrubbing: bool) -> bool {
     // Native builds never scrub-preview-gate (`web_scrubbing` is wasm-only); skip the throttle's
     // data write-lock work entirely so the native Program monitor takes no per-frame write-lock.
@@ -171,7 +181,8 @@ fn draw_picture(app: &mut FilmcraftApp, ui: &mut egui::Ui, which: Which, mv: &cr
     };
     // Draft decoding (opt-in): only while playing at 1/2 resolution or lower.
     let draft = crate::frames::draft_playback(playing, scale, app.session.prefs.playback.draft_decode);
-    let key = FrameKey { target, frame, size: size_key, revision: rev, draft };
+    let scrub = scrub_preview(app, which);
+    let key = FrameKey { target, frame, size: size_key, revision: rev, draft, scrub };
     let project = app.session.project.clone();
     let speed = if which == Which::Program { app.playback.speed } else { app.source_playback.clock.speed };
     // while playing, which way: frames on the other side of the playhead are not due yet
@@ -233,7 +244,7 @@ fn draw_picture(app: &mut FilmcraftApp, ui: &mut egui::Ui, which: Which, mv: &cr
             Target::Sequence(s) if mv.transparency_grid => Target::SequenceLive(s),
             t => t,
         };
-        let rkey = FrameKey { target: rtarget, frame: rf, size: size_key, revision: rev, draft: false };
+        let rkey = FrameKey { target: rtarget, frame: rf, size: size_key, revision: rev, draft: false, scrub: false };
         app.frames.request(rkey, rate.tick_of(rf), scale, &project, 1);
         let rpic = fit(ra, display_w, frame_size.1 as f32);
         if mv.transparency_grid {
@@ -812,7 +823,7 @@ fn eyedropper(app: &mut FilmcraftApp, ui: &mut egui::Ui, resp: &egui::Response, 
         let frame = rate.frame_at(time);
         // a revision of its own, so this render never replaces what the monitor caches
         let revision = app.session.revision ^ 0x5eed_d70b_0000_0000 ^ armed.clip.rotate_left(17) ^ armed.effect as u64;
-        let key = FrameKey { target, frame, size: (EYEDROPPER_SCALE * 1000.0) as u32, revision, draft: false };
+        let key = FrameKey { target, frame, size: (EYEDROPPER_SCALE * 1000.0) as u32, revision, draft: false, scrub: false };
         ctx.data_mut(|d| d.insert_temp(pending_id, EyedropperPick { uv, key, time: rate.tick_of(frame), project: std::sync::Arc::new(project) }));
     }
     let Some(pick) = ctx.data(|d| d.get_temp::<EyedropperPick>(pending_id)) else { return };

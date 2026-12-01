@@ -143,6 +143,21 @@ fn checkbox_edits_apply_on_ok_and_not_on_cancel() {
     assert_eq!(d.pref("timeline.snapPlayhead"), false, "on by default (as in Premiere), the click turns it off");
 }
 
+/// The scrub-latency workflow's two Media switches: present, off by default natively (the web
+/// build turns both on at start-up), and they apply through OK like every other preference.
+#[test]
+fn the_proxy_workflow_switches_are_on_the_media_page() {
+    let mut d = Driver::demo();
+    d.menu("app.settings.media");
+    assert!(d.has("settings.media.autoProxies"), "Create 480p proxies on import is on the Media page");
+    assert!(d.has("settings.media.scrubPreview"), "Fast scrub preview is on the Media page");
+    assert_eq!(d.pref("media.autoProxies"), false, "off by default natively");
+    assert_eq!(d.pref("media.scrubPreview"), false);
+    d.click("settings.media.scrubPreview");
+    d.click("settings.ok");
+    assert_eq!(d.pref("media.scrubPreview"), true, "the switch applies on OK");
+}
+
 /// #580: Escape while dragging a number in Settings puts it back and keeps the dialog open (the
 /// modal's own Escape close included); Escape with no drag still cancels the dialog.
 #[test]

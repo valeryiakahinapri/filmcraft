@@ -103,8 +103,15 @@ async fn import_path(path: String, bin: u64) -> Result<Value, String> {
     Err(format!("{path}: timed out loading the file"))
 }
 
-/// Import browser files (no copies): returns `{items, errors, paths}`.
+/// Import browser files (no copies): returns `{items, errors, paths}`. Imported movies queue the
+/// browser's automatic 480p proxy ([`auto_proxies`], Preferences ▸ Media).
 pub async fn import_files(files: Vec<web_sys::File>) -> Value {
+    import_files_with(files, true).await
+}
+
+/// [`import_files`], with the automatic proxy suppressed (`false`) by a caller that attaches its
+/// own proxy to the import (the cloud workspace).
+pub async fn import_files_with(files: Vec<web_sys::File>, auto_proxy: bool) -> Value {
     // Capture once per batch: navigation while prewarming must not redirect pending imports.
     let bin = on_ui(|w, _| w.app.import_bin().0).await;
     let mut items = Vec::new();
@@ -117,9 +124,13 @@ pub async fn import_files(files: Vec<web_sys::File>) -> Value {
         prewarm(&path, size).await;
         match import_path(path.clone(), bin).await {
             Ok(v) => {
+                let imported: Vec<u64> = v.get("items").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_u64).collect()).unwrap_or_default();
                 items.extend(v.get("items").and_then(Value::as_array).cloned().unwrap_or_default());
                 errors.extend(v.get("errors").and_then(Value::as_array).cloned().unwrap_or_default());
                 crate::recovery::keep_media(&path, &f);
+                if auto_proxy {
+                    auto_proxies(&path, &f, &imported).await;
+                }
             }
             Err(e) => errors.push(json!(e)),
         }
@@ -130,6 +141,67 @@ pub async fn import_files(files: Vec<web_sys::File>) -> Value {
         crate::post(move |w, _| w.app.status(msg));
     }
     json!({"items": items, "errors": errors, "paths": paths})
+}
+
+/// The browser's automatic 480p proxy for one imported file (Preferences ▸ Media ▸ Create 480p
+/// proxies on import, on by default in this build): `media.createProxies` with the `h264_480p`
+/// preset, named by the source's identity — `<stem>_Proxy <size>-<mtime>.mp4` under `/proxies` —
+/// so re-importing the same file attaches the earlier proxy instead of making another, while a
+/// changed file's stale copies are evicted from OPFS and the file table. The transcode itself is
+/// a stepped job the UI thread pumps between frames; `proxies::poll` attaches it when done.
+async fn auto_proxies(path: &str, file: &web_sys::File, items: &[u64]) {
+    if items.is_empty() {
+        return;
+    }
+    let tag = format!("{}-{}", file.size(), file.last_modified());
+    let file_name = path.rsplit('/').next().unwrap_or(path);
+    let stem = file_name.rsplit_once('.').map_or(file_name, |(s, _)| s).to_string();
+    let proxy = format!("/proxies/{stem}_Proxy {tag}.mp4");
+    // stale proxies of this stem under another tag: the file is not that one any more
+    if crate::opfs::available() {
+        let prefix = format!("{stem}_Proxy ");
+        for (name, _) in crate::opfs::files_in("proxies").await {
+            if name.starts_with(&prefix) && !name.contains(&tag) {
+                crate::opfs::remove(&format!("proxies/{name}")).await;
+                crate::fs::remove(&format!("/proxies/{name}"));
+            }
+        }
+    }
+    let reuse = fs::exists(&proxy);
+    let preset = filmcraft_engine::proxies::DEFAULT_WEB_PROXY_PRESET.to_string();
+    let items: Vec<u64> = items.to_vec();
+    let outcome = on_ui(move |w, _| {
+        let s = &mut w.app.session;
+        if !s.prefs.media.auto_proxies {
+            return Ok(None);
+        }
+        // only movies the preset would actually shrink: audio, stills and ≤480p video need none
+        let tall: Vec<u64> = items
+            .iter()
+            .copied()
+            .filter(|&i| {
+                use filmcraft_media::MediaKind;
+                s.project
+                    .item(filmcraft_engine::project::ItemId(i))
+                    .and_then(|it| it.as_media())
+                    .is_some_and(|m| matches!(m.info.kind, MediaKind::Movie) && m.info.video.as_ref().is_some_and(|v| v.height > 480))
+            })
+            .collect();
+        if tall.is_empty() {
+            return Ok(None);
+        }
+        let params = if reuse {
+            json!({"items": tall, "paths": tall.iter().map(|_| proxy.clone()).collect::<Vec<_>>()})
+        } else {
+            json!({"items": tall, "preset": preset, "suffix": tag})
+        };
+        let cmd = if reuse { "media.attachProxies" } else { "media.createProxies" };
+        s.execute(cmd, params).map(Some).map_err(|e| e.to_string())
+    })
+    .await;
+    if let Err(e) = outcome {
+        crate::post(move |w, _| w.app.status(format!("480p proxy: {e}")));
+    }
 }
 
 /// Open a `.fcproj` file picked or dropped by the user.

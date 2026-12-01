@@ -455,13 +455,33 @@ impl MediaPool {
 
     /// A render-side provider bound to a project snapshot (proxies when enabled).
     pub fn provider(self: &Arc<Self>, project: Arc<Project>, services: Arc<dyn Services>) -> PoolProvider {
-        PoolProvider { pool: self.clone(), project, services, full_res: false, used: None, own: None }
+        PoolProvider { pool: self.clone(), project, services, proxies: ProxyUse::Auto, used: None, own: None }
     }
 
     /// A provider that always reads full-resolution media (export).
     pub fn full_res_provider(self: &Arc<Self>, project: Arc<Project>, services: Arc<dyn Services>) -> PoolProvider {
-        PoolProvider { pool: self.clone(), project, services, full_res: true, used: None, own: None }
+        PoolProvider { pool: self.clone(), project, services, proxies: ProxyUse::Off, used: None, own: None }
     }
+
+    /// A provider that reads each item's attached proxy whatever the pool's toggle says (a scrub
+    /// preview's frames), falling back to the full-resolution media for items without one.
+    pub fn proxy_provider(self: &Arc<Self>, project: Arc<Project>, services: Arc<dyn Services>) -> PoolProvider {
+        PoolProvider { pool: self.clone(), project, services, proxies: ProxyUse::Forced, used: None, own: None }
+    }
+}
+
+/// How a [`PoolProvider`] resolves an item's attached proxy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ProxyUse {
+    /// The pool's toggle decides ([`MediaPool::use_proxies`]).
+    #[default]
+    Auto,
+    /// Read the attached proxy when there is one, whatever the toggle says (a scrub preview).
+    /// The pool still serves full-resolution media for items without a proxy, so a forced
+    /// provider never fails a frame.
+    Forced,
+    /// Never read a proxy (export always renders full resolution).
+    Off,
 }
 
 /// Implements [`filmcraft_render::SourceProvider`] over the pool for one project snapshot.
@@ -469,8 +489,8 @@ pub struct PoolProvider {
     pub pool: Arc<MediaPool>,
     pub project: Arc<Project>,
     pub services: Arc<dyn Services>,
-    /// Ignore proxies (export always renders full resolution).
-    pub full_res: bool,
+    /// How an attached proxy is resolved ([`ProxyUse`]; export renders full resolution).
+    pub proxies: ProxyUse,
     /// Items asked for so far, when recording ([`PoolProvider::recording`]).
     used: Option<Mutex<BTreeSet<ItemId>>>,
     /// Per media item, its own copy or None to share the pool's source ([`PoolProvider::own_sources`]).
@@ -482,7 +502,7 @@ impl PoolProvider {
     /// instead of the source the monitors read: a background job then never makes them wait for
     /// its frames, or seek their decoder away from the playhead. The copies close with the provider.
     pub fn own_sources(mut self) -> Self {
-        self.own = self.full_res.then(Mutex::default);
+        self.own = (self.proxies == ProxyUse::Off).then(Mutex::default);
         self
     }
 
@@ -540,7 +560,13 @@ impl filmcraft_render::SourceProvider for PoolProvider {
                 return Some(src);
             }
         }
-        if self.full_res { self.pool.full_res_source(&self.project, item, &*self.services) } else { self.pool.source_for(&self.project, item, &*self.services) }
+        match self.proxies {
+            ProxyUse::Off => self.pool.full_res_source(&self.project, item, &*self.services),
+            // Forced reads the attached proxy when there is one; `resolve` itself falls back to
+            // the full-resolution media for an item without a proxy, or one that cannot be opened.
+            ProxyUse::Forced => self.pool.resolve(&self.project, item, &*self.services, true),
+            ProxyUse::Auto => self.pool.source_for(&self.project, item, &*self.services),
+        }
     }
 }
 

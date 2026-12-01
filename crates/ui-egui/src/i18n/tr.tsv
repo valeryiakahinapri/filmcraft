@@ -3643,3 +3643,6 @@
 	Toggle Color Grading Section	Renk Derecelendirme Bölümünü Aç/Kapat
 	Color Grading Section	Renk Derecelendirme Bölümü
 	Read Video Scopes	Video Ölçümlerini Oku
+	Create 480p proxies on import	İçe aktarırken 480p vekil dosyaları oluştur
+	Fast scrub preview (proxies, no effects)	Hızlı gezdirme önizlemesi (vekil dosyalar, efektler yok)
+	Imported movies queue an H.264 480p proxy (media already at 480p or smaller is skipped). While the pointer scrubs, the Program preview reads attached proxies and skips standard effects; the paused picture, playback and export always use full-resolution media. The browser build turns both on by default.	İçe aktarılan filmler bir H.264 480p vekil dosyasını kuyruğa alır (zaten 480p veya daha küçük medya atlanır). İşaretçi gezdirirken Program önizlemesi ekli vekil dosyaları okur ve standart efektleri atlar; duraklatılmış görüntü, oynatma ve dışa aktarma her zaman tam çözünürlüklü medya kullanır. Tarayıcı derlemesinde ikisi de varsayılan olarak açıktır.

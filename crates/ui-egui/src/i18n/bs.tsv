@@ -3758,3 +3758,6 @@
 	{count} selected	Odabrano: {count}
 	{frames} frames ({seconds} s)	{frames} sličica ({seconds} s)
 	{name} already exists, so nothing was exported. To replace it, choose it in the save dialog.	{name} već postoji, pa ništa nije izvezeno. Da ga zamijenite, odaberite ga u dijalogu za čuvanje.
+	Create 480p proxies on import	Napravi 480p proksije pri uvozu
+	Fast scrub preview (proxies, no effects)	Brzi pregled pri prevlačenju (proksiji, bez efekata)
+	Imported movies queue an H.264 480p proxy (media already at 480p or smaller is skipped). While the pointer scrubs, the Program preview reads attached proxies and skips standard effects; the paused picture, playback and export always use full-resolution media. The browser build turns both on by default.	Uvezeni filmovi stavljaju u red H.264 480p proksij (mediji koji su već 480p ili manji se preskaču). Dok pokazivač prevlači, pregled programa čita priložene proksije i preskače standardne efekte; pauzirana slika, reprodukcija i izvoz uvijek koriste medije pune rezolucije. U verziji za preglednik obje su opcije zadano uključene.

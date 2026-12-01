@@ -69,6 +69,11 @@ pub struct FrameKey {
     /// ([`filmcraft_media::cancel::with_draft`]). Draft frames have their own keys, so a paused
     /// monitor, an export or a render never shows one.
     pub draft: bool,
+    /// A scrub preview (the pointer drags the playhead and the "fast scrub preview" preference
+    /// is on): attached proxies are read whatever the toggle says, and standard effects are
+    /// skipped. Scrub previews have their own keys, so a paused monitor, playback, an export or a
+    /// render never shows one — like [`FrameKey::draft`].
+    pub scrub: bool,
 }
 
 /// Whether a monitor frame is requested with draft decoding ([`FrameKey::draft`]): only while
@@ -1018,7 +1023,7 @@ impl FrameServer {
     /// The most recent cached frame for `target` at or before `frame` within `max_back` frames.
     pub fn nearest(&self, target: Target, frame: i64, size: u32, revision: u64, max_back: i64) -> Option<Arc<Rgba>> {
         for d in 0..=max_back {
-            if let Some(v) = self.get(&FrameKey { target, frame: frame - d, size, revision, draft: false }) {
+            if let Some(v) = self.get(&FrameKey { target, frame: frame - d, size, revision, draft: false, scrub: false }) {
                 return Some(v);
             }
         }
@@ -1028,7 +1033,11 @@ impl FrameServer {
     /// Without worker threads (wasm32): run queued jobs on the calling (UI) thread, highest
     /// priority first, until `budget` has passed (at least one job). Jobs whose media is still
     /// loading go back to the queue. Returns the number of jobs finished. A no-op with workers.
-    pub fn pump(&self, budget: Duration) -> usize {
+    ///
+    /// While `defer_background` (a scrub drag is live) background work — the Project panel's,
+    /// Timeline's and Media Browser's thumbnails, `BACKGROUND_PRIO` and above — stays queued, so
+    /// the whole budget goes to the frames on screen; it drains on the release pass.
+    pub fn pump(&self, budget: Duration, defer_background: bool) -> usize {
         if cfg!(not(target_arch = "wasm32")) {
             return 0;
         }
@@ -1041,7 +1050,7 @@ impl FrameServer {
                 if q.is_empty() {
                     break;
                 }
-                let best = q.iter().enumerate().min_by_key(|(i, j)| (j.prio, *i)).map(|(i, _)| i).unwrap_or(0);
+                let Some(best) = next_job(&q, defer_background) else { break };
                 match q.remove(best) {
                     Some(job) => job,
                     None => break,
@@ -1206,6 +1215,13 @@ pub fn inject_job_panics(n: u32) {
 }
 static INJECT_PANICS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
+/// The queue's next job to run: the highest-priority one, skipping background work while a
+/// scrub drag is live (`defer_background`), so the pump's whole budget goes to the frames on
+/// screen and the thumbnails wait for the release pass. `None`: nothing runnable is queued.
+fn next_job(q: &std::collections::VecDeque<Job>, defer_background: bool) -> Option<usize> {
+    q.iter().enumerate().filter(|(_, j)| !(defer_background && background_work(j.prio, j.key.target))).min_by_key(|(i, j)| (j.prio, *i)).map(|(i, _)| i)
+}
+
 fn run_job(sh: &Shared, job: &Job, pool: &Arc<MediaPool>, services: &Arc<dyn Services>, previews: &PreviewStore) -> bool {
     {
         let mut in_flight = sh.in_flight.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1313,7 +1329,17 @@ fn preview_frame(job: &Job, seq: ItemId, pool: &MediaPool, previews: &PreviewSto
 }
 
 fn provider(job: &Job, pool: &Arc<MediaPool>, services: &Arc<dyn Services>) -> JobProvider {
-    JobProvider { inner: pool.provider(job.project.clone(), services.clone()) }
+    // a scrub preview reads attached proxies whatever the pool's toggle says: the drag pays the
+    // 480p decode, and the release pass asks for the full-quality frame under its own key
+    let inner = if job.key.scrub { pool.proxy_provider(job.project.clone(), services.clone()) } else { pool.provider(job.project.clone(), services.clone()) };
+    JobProvider { inner }
+}
+
+/// The render options a job runs with: a scrub preview skips standard effects, so a drag composites
+/// bare pictures (one placed clip takes the direct `to_opaque_srgb8` path) instead of running the
+/// effect pipeline.
+fn job_options(job: &Job) -> filmcraft_render::RenderOptions {
+    filmcraft_render::RenderOptions { scale: job.scale, effects: !job.key.scrub, captions: true, ..Default::default() }
 }
 
 fn plan_job(
@@ -1324,7 +1350,6 @@ fn plan_job(
     services: &Arc<dyn Services>,
     previews: &PreviewStore,
 ) -> (filmcraft_render::plan::FramePlan, bool) {
-    let opts = filmcraft_render::RenderOptions { scale: job.scale, captions: true, ..Default::default() };
     if let Some(frame) = preview_frame(job, seq, pool, previews)
         && let Some(q) = job.project.sequence(seq)
     {
@@ -1346,6 +1371,7 @@ fn plan_job(
         return (filmcraft_render::plan::FramePlan::Layers { width: w, height: h, layers }, true);
     }
     let provider = provider(job, pool, services);
+    let opts = job_options(job);
     (filmcraft_render::plan::plan_frame(&job.project, seq, job.time, opts, caps, &provider), false)
 }
 
@@ -1370,7 +1396,7 @@ fn render_job(job: &Job, pool: &Arc<MediaPool>, services: &Arc<dyn Services>, pr
         return (Rgba { w: img.w, h: img.h, px: img.over_black_with_alpha_rgba8() }, true);
     }
     let provider = provider(job, pool, services);
-    let opts = filmcraft_render::RenderOptions { scale: job.scale, captions: true, ..Default::default() };
+    let opts = job_options(job);
     let img = match job.key.target {
         Target::Sequence(seq) | Target::SequencePlan(seq, _) | Target::SequenceLive(seq) => {
             let (w, h, px) = filmcraft_render::render_sequence_rgba8(&job.project, seq, job.time, opts, &provider);
@@ -1411,7 +1437,7 @@ mod tests {
 
     #[test]
     fn a_request_replaces_only_its_own_views_older_frame() {
-        let key = |frame, size| FrameKey { target: Target::Item(ItemId(1)), frame, size, revision: 0, draft: false };
+        let key = |frame, size| FrameKey { target: Target::Item(ItemId(1)), frame, size, revision: 0, draft: false, scrub: false };
         // the Trim Monitor at a cut inside one take: one item at one size in two pictures
         assert!(!same_view((&key(120, 500), 2), (&key(119, 500), 1)), "the other picture's frame is kept");
         assert!(same_view((&key(121, 500), 2), (&key(120, 500), 2)), "its own older frame is replaced");
@@ -1432,7 +1458,7 @@ mod tests {
         // stand-in entry in `in_flight` that no worker owns, so no decode can finish it first.
         let s = filmcraft_engine::Session::default();
         let fs = FrameServer::new(s.media.clone(), s.services.clone(), s.previews.clone(), 1);
-        let key = |frame| FrameKey { target: Target::Item(ItemId(1)), frame, size: 500, revision: 0, draft: false };
+        let key = |frame| FrameKey { target: Target::Item(ItemId(1)), frame, size: 500, revision: 0, draft: false, scrub: false };
         let running = Arc::new(AtomicBool::new(false));
         fs.shared.in_flight.lock().unwrap().push((key(120), running.clone(), false, 1));
         fs.request_in_view(key(121), Tick::ZERO, 1.0, &s.project, 2);
@@ -1452,7 +1478,7 @@ mod tests {
         // picture asks for that exact frame; then playback stops.
         let s = filmcraft_engine::Session::default();
         let fs = FrameServer::new(s.media.clone(), s.services.clone(), s.previews.clone(), 1);
-        let key = |frame| FrameKey { target: Target::Item(ItemId(1)), frame, size: 500, revision: 0, draft: false };
+        let key = |frame| FrameKey { target: Target::Item(ItemId(1)), frame, size: 500, revision: 0, draft: false, scrub: false };
         let prefetching = Arc::new(AtomicBool::new(false));
         let other = Arc::new(AtomicBool::new(false));
         fs.shared.in_flight.lock().unwrap().push((key(120), prefetching.clone(), true, 0));
@@ -1474,7 +1500,7 @@ mod tests {
         // outgoing one's last frame); a trim then moves one of them on while the other still waits.
         let s = filmcraft_engine::Session::default();
         let fs = FrameServer::new(s.media.clone(), s.services.clone(), s.previews.clone(), 1);
-        let key = |frame| FrameKey { target: Target::Item(ItemId(1)), frame, size: 500, revision: 0, draft: false };
+        let key = |frame| FrameKey { target: Target::Item(ItemId(1)), frame, size: 500, revision: 0, draft: false, scrub: false };
         let running = Arc::new(AtomicBool::new(false));
         fs.shared.in_flight.lock().unwrap().push((key(120), running.clone(), false, 1));
         fs.request_in_view(key(120), Tick::ZERO, 1.0, &s.project, 2);
@@ -1531,7 +1557,7 @@ mod tests {
     /// #1673: the recent-frame fallback looks at frames already played, newest revision first.
     #[test]
     fn recent_frames_lie_on_the_played_side() {
-        let key = FrameKey { target: Target::Sequence(ItemId(1)), frame: 10, size: 1000, revision: 5, draft: false };
+        let key = FrameKey { target: Target::Sequence(ItemId(1)), frame: 10, size: 1000, revision: 5, draft: false, scrub: false };
         let fwd: Vec<(i64, u64)> = recent_keys(key, 1, 2, 1).map(|k| (k.frame, k.revision)).collect();
         assert_eq!(fwd, [(10, 5), (10, 4), (9, 5), (9, 4), (8, 5), (8, 4)]);
         let rev: Vec<(i64, u64)> = recent_keys(key, -1, 2, 1).map(|k| (k.frame, k.revision)).collect();
@@ -1709,7 +1735,7 @@ mod tests {
         let s = filmcraft_engine::Session::default();
         let server = FrameServer::new(s.media.clone(), s.services.clone(), s.previews.clone(), 3);
         let p = Arc::new(filmcraft_project::Project::new("Frames"));
-        let key = FrameKey { target: Target::Item(ItemId(999)), frame: 0, size: 32, revision: 0, draft: false };
+        let key = FrameKey { target: Target::Item(ItemId(999)), frame: 0, size: 32, revision: 0, draft: false, scrub: false };
         server.request(key, filmcraft_time::Tick::ZERO, 0.1, &p, 0);
         let (shared, project) = (Arc::downgrade(&server.shared), Arc::downgrade(&p));
         drop(p);
@@ -1732,7 +1758,7 @@ mod tests {
         let s = filmcraft_engine::Session::default();
         let server = FrameServer::new(s.media.clone(), s.services.clone(), s.previews.clone(), 1);
         let job = Job {
-            key: FrameKey { target: Target::Item(ItemId(999)), frame: 0, size: 32, revision: 0, draft: false },
+            key: FrameKey { target: Target::Item(ItemId(999)), frame: 0, size: 32, revision: 0, draft: false, scrub: false },
             queued: web_time::Instant::now(),
             cancel: Default::default(),
             prefetch: false,
@@ -1797,7 +1823,7 @@ mod tests {
         let p = Arc::new(p);
         let s = filmcraft_engine::Session::default();
         let server = FrameServer::new(s.media.clone(), s.services.clone(), s.previews.clone(), 2);
-        let key = |caps| FrameKey { target: Target::SequencePlan(seq, caps), frame: 0, size: 1000, revision: 0, draft: false };
+        let key = |caps| FrameKey { target: Target::SequencePlan(seq, caps), frame: 0, size: 1000, revision: 0, draft: false, scrub: false };
         for caps in [DeviceCaps::NONE, DeviceCaps::ALL] {
             server.request(key(caps), Tick::ZERO, 1.0, &p, 0);
         }
@@ -1812,5 +1838,60 @@ mod tests {
             matches!(&all.plan, FramePlan::Composite { steps, .. } if steps.iter().any(|st| matches!(st, PlanStep::Adjust { .. }))),
             "an effect stage: the adjustment layer is a step of the plan"
         );
+    }
+
+    /// A scrub preview is its own frame — its own cache key — so the paused frame after the
+    /// release, playback, an export or a render never shows one, and it runs without standard
+    /// effects ([`FrameKey::scrub`], the "fast scrub preview" preference's frames).
+    #[test]
+    fn scrub_previews_are_keyed_apart_and_skip_standard_effects() {
+        use super::{Target, job_options};
+
+        let key = |scrub| FrameKey { target: Target::Item(ItemId(1)), frame: 10, size: 500, revision: 0, draft: false, scrub };
+        assert_ne!(key(true), key(false), "a scrub preview is another frame, so the paused monitor never shows one");
+
+        let job = |scrub| super::Job {
+            key: key(scrub),
+            queued: web_time::Instant::now(),
+            cancel: Default::default(),
+            prefetch: false,
+            catch_up: None,
+            time: filmcraft_time::Tick::ZERO,
+            scale: 0.5,
+            project: std::sync::Arc::new(filmcraft_project::Project::new("Frames")),
+            prio: 0,
+            view: 0,
+        };
+        assert!(job_options(&job(false)).effects, "ordinary frames run the effect pipeline");
+        assert!(!job_options(&job(true)).effects, "a scrub preview composites bare pictures");
+        assert_eq!(job_options(&job(true)).scale, 0.5);
+        assert!(job_options(&job(true)).captions, "captions stay part of the picture");
+    }
+
+    /// While a scrub drag is live the pump spends its whole budget on the frames on screen:
+    /// background work (thumbnails, `BACKGROUND_PRIO` and above) stays queued until the release.
+    #[test]
+    fn the_pump_defers_background_work_while_a_scrub_is_live() {
+        use super::{BACKGROUND_PRIO, Job, Target, next_job};
+
+        let job = |prio: u32| Job {
+            key: FrameKey { target: Target::Item(ItemId(1)), frame: prio as i64, size: 500, revision: 0, draft: false, scrub: false },
+            queued: web_time::Instant::now(),
+            cancel: Default::default(),
+            prefetch: false,
+            catch_up: None,
+            time: filmcraft_time::Tick::ZERO,
+            scale: 0.5,
+            project: std::sync::Arc::new(filmcraft_project::Project::new("Frames")),
+            prio,
+            view: 0,
+        };
+        // a thumbnail ahead of the scrub's frame in the queue
+        let mut q: std::collections::VecDeque<Job> = vec![job(BACKGROUND_PRIO + 10), job(0)].into();
+        assert_eq!(next_job(&q, false), Some(1), "without a drag the highest-priority job runs");
+        assert_eq!(next_job(&q, true), Some(1), "the frame on screen still goes first");
+        q.remove(1);
+        assert_eq!(next_job(&q, false), Some(0), "the thumbnail runs once nothing is in front of it");
+        assert_eq!(next_job(&q, true), None, "while scrubbing it stays queued");
     }
 }

@@ -3760,3 +3760,6 @@
 	Toggle Color Grading Section	Alternar sección de gradación de color
 	Color Grading Section	Sección de gradación de color
 	Read Video Scopes	Leer medidores de vídeo
+	Create 480p proxies on import	Crear proxys 480p al importar
+	Fast scrub preview (proxies, no effects)	Vista previa rápida al desplazar (proxys, sin efectos)
+	Imported movies queue an H.264 480p proxy (media already at 480p or smaller is skipped). While the pointer scrubs, the Program preview reads attached proxies and skips standard effects; the paused picture, playback and export always use full-resolution media. The browser build turns both on by default.	Las películas importadas ponen en cola un proxy H.264 480p (los medios que ya son 480p o menores se omiten). Mientras el puntero desplaza, la vista previa del programa lee los proxys adjuntos y omite los efectos estándar; la imagen en pausa, la reproducción y la exportación usan siempre medios a resolución completa. La compilación del navegador activa ambos de forma predeterminada.

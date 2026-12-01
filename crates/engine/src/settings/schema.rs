@@ -448,6 +448,11 @@ pub(super) static CATEGORIES: &[Category] = &[
             b("media.enableXmpLinking", "Enable clip and XMP metadata linking", false),
             b("media.includeCaptionsOnImport", "Include captions on import", false),
             b("media.enableProxies", "Enable proxies", true),
+            b("media.autoProxies", "Create 480p proxies on import", true),
+            b("media.scrubPreview", "Fast scrub preview (proxies, no effects)", true),
+            Row::Note(
+                "Imported movies queue an H.264 480p proxy (media already at 480p or smaller is skipped). While the pointer scrubs, the Program preview reads attached proxies and skips standard effects; the paused picture, playback and export always use full-resolution media. The browser build turns both on by default.",
+            ),
             b("media.allowDuplicateMedia", "Allow duplicate media during project import", false),
             b("media.createFolderForImportedProjects", "Create folder for imported projects", false),
             b("media.autoHideDependentClips", "Automatically Hide Dependent Clips", false),

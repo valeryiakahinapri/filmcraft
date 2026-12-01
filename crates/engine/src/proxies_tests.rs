@@ -479,3 +479,113 @@ fn a_finished_job_of_a_replaced_project_applies_nothing() {
     crate::proxies::poll(&mut s);
     assert_ne!(s.project.item(items[0]).unwrap().as_media().unwrap().media, before);
 }
+
+/// The browser's proxy path, exercised on a host that encodes exports in memory (no threads, no
+/// disk — the web build's shape, `Services::export_in_memory`): `media.createProxies` runs as a
+/// stepped job under one id, one task at a time, writes each proxy through the host's
+/// `write_file` under `/proxies`, and `poll` attaches them when it finishes. The `h264_480p`
+/// preset fits the picture within 480 even-sized lines, media already that small is skipped with
+/// a reason, and a forced provider (a scrub preview's frames) reads the proxy while the pool's
+/// toggle is off.
+#[test]
+fn in_memory_hosts_step_proxy_jobs_and_attach_480p() {
+    use std::collections::BTreeMap;
+    use std::sync::atomic::Ordering;
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Default)]
+    struct MemoryFiles(Mutex<BTreeMap<String, Vec<u8>>>);
+    impl crate::Services for MemoryFiles {
+        fn read_file(&self, path: &str) -> std::io::Result<Vec<u8>> {
+            self.0.lock().unwrap().get(path).cloned().ok_or_else(|| std::io::ErrorKind::NotFound.into())
+        }
+        fn write_file(&self, path: &str, bytes: &[u8]) -> std::io::Result<()> {
+            self.0.lock().unwrap().insert(path.to_owned(), bytes.to_vec());
+            Ok(())
+        }
+        fn export_in_memory(&self) -> bool {
+            true
+        }
+    }
+
+    let root = tmp_dir("proxy-mem");
+    let tall = root.join("tall.mov");
+    let tall2 = root.join("tall2.mov");
+    let small = root.join("small.mov");
+    // 960×540 sources: above the fit, so the preset shrinks them; 320×180 is already at or under 480
+    make_movie(&tall, DemoScene::OceanSunset, 960, 540, 12);
+    make_movie(&tall2, DemoScene::Aurora, 960, 540, 12);
+    make_movie(&small, DemoScene::Plasma, W, H, 12);
+    let host = Arc::new(MemoryFiles::default());
+    for (path, file) in [("/files/tall.mov", &tall), ("/files/tall2.mov", &tall2), ("/files/small.mov", &small)] {
+        host.0.lock().unwrap().insert(path.to_string(), std::fs::read(file).unwrap());
+    }
+    let mut s = Session::new(host.clone());
+    let r = s.execute("file.import", json!({"paths": ["/files/tall.mov", "/files/tall2.mov", "/files/small.mov"]})).unwrap();
+    let items: Vec<filmcraft_project::ItemId> = r["items"].as_array().unwrap().iter().map(|v| filmcraft_project::ItemId(v.as_u64().unwrap())).collect();
+    assert_eq!(items.len(), 3, "{r}");
+
+    // both tall clips in one job; the small one is skipped with a reason and no proxy
+    let r = s.execute("media.createProxies", json!({"items": [items[0].0, items[1].0, items[2].0], "preset": "h264_480p", "suffix": "12345-678"})).unwrap();
+    assert!(r["outputs"].as_array().unwrap().iter().all(|o| o["path"].as_str().unwrap().starts_with("/proxies/")), "{r}");
+    assert_eq!(r["outputs"].as_array().unwrap().len(), 2, "{r}");
+    assert!(r["skipped"][0]["reason"].as_str().unwrap().contains("already at or under 480 lines"), "{r}");
+    let job = r["job"].as_u64().unwrap();
+    assert!(!s.jobs.iter().find(|j| j.id == job).unwrap().progress.finished.load(Ordering::Relaxed), "a stepped job does not run where it is started");
+    // the UI thread's duty, one batch at a time: pump until the job finishes
+    for _ in 0..20_000 {
+        if s.jobs.iter().any(|j| j.id == job && j.progress.finished.load(Ordering::Relaxed)) {
+            break;
+        }
+        s.pump_jobs(std::time::Duration::from_millis(20));
+    }
+    assert!(s.jobs.iter().any(|j| j.id == job && j.progress.finished.load(Ordering::Relaxed)), "the stepped proxy job finishes");
+    let listed = s.execute("jobs.list", json!({})).unwrap();
+    let j = listed.as_array().unwrap().iter().find(|j| j["id"] == json!(job)).unwrap();
+    assert!(j["result"].get("error").is_none(), "{j}");
+    assert_eq!(j["done"], json!(j["total"]), "{j}");
+    s.poll_persistence();
+    for (k, it) in items.iter().enumerate() {
+        let m = s.project.item(*it).unwrap().as_media().unwrap();
+        if k < 2 {
+            let expected = format!("/proxies/tall{}_Proxy 12345-678.mp4", if k == 0 { "" } else { "2" });
+            assert_eq!(m.proxy, Some(filmcraft_project::MediaRef::File { path: expected }), "task {} attached", k + 1);
+        } else {
+            assert!(m.proxy.is_none(), "the small clip keeps no proxy");
+        }
+    }
+    // the proxy really fits within 480 even-sized lines and keeps the source's duration and rate
+    let proxy = host.0.lock().unwrap().get("/proxies/tall_Proxy 12345-678.mp4").cloned().unwrap();
+    assert!(!proxy.is_empty());
+    let open = filmcraft_media::open_bytes("tall_Proxy.mp4", proxy.into(), &filmcraft_codecs::openers()).unwrap();
+    let (pw, ph) = (open.info().video.as_ref().unwrap().width, open.info().video.as_ref().unwrap().height);
+    assert_eq!((pw % 2, ph % 2), (0, 0), "H.264 4:2:0 needs even sides: {pw}×{ph}");
+    assert!(ph <= 480, "{pw}×{ph}");
+    assert_eq!(ph, 478, "853.33 px of width is not even, so the fit steps down two lines: {pw}×{ph}");
+    let src = s.media.full_res_source(&s.project, items[0], &*s.services).unwrap();
+    assert_eq!(open.info().duration, src.info().duration, "a generated proxy is as long as its source");
+    assert_eq!(open.info().video.as_ref().unwrap().frame_rate, src.info().video.as_ref().unwrap().frame_rate);
+
+    // the forced provider (a scrub preview's frames) reads the proxy with the toggle off
+    assert!(!s.media.use_proxies(), "the pool's toggle is untouched");
+    let forced = s.media.proxy_provider(s.project.clone(), s.services.clone());
+    use filmcraft_render::SourceProvider;
+    let f = forced.source(items[0]).unwrap().video_frame(filmcraft_media::FrameRequest { time: filmcraft_time::Tick::ZERO, scale: 1.0 }).unwrap();
+    assert_eq!(f.height, 478, "the scrub preview decodes the proxy's lines, not the source's");
+    let plain = s.media.source_for(&s.project, items[0], &*s.services).unwrap();
+    let g = plain.video_frame(filmcraft_media::FrameRequest { time: filmcraft_time::Tick::ZERO, scale: 1.0 }).unwrap();
+    assert_eq!(g.height, 540, "the pool's own resolution still reads the full-resolution media");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A fit preset never makes a same-size proxy: media at or under its lines has nothing to proxy.
+#[test]
+fn fit_presets_refuse_media_already_at_or_under_their_lines() {
+    let root = tmp_dir("proxy-fit-small");
+    let a = root.join("a.mov");
+    make_movie(&a, DemoScene::Aurora, 640, 360, 12);
+    let (mut s, items, _) = session_with(&[&a]);
+    let e = s.execute("media.createProxies", json!({"items": [items[0].0], "preset": "h264_480p", "wait": true})).unwrap_err().to_string();
+    assert!(e.contains("already at or under 480 lines"), "{e}");
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -104,6 +104,39 @@ pub fn put(path: &str, data: Vec<u8>) {
     FS.with(|fs| fs.borrow_mut().entries.insert(path.to_string(), Entry::Mem(data.into())));
 }
 
+/// Register a browser Blob at an exact virtual path (recovery: the `/proxies/` files a recovered
+/// project references), replacing whatever the path held.
+pub fn put_blob(path: &str, blob: web_sys::Blob) {
+    let size = blob.size() as u64;
+    FS.with(|fs| {
+        let mut fs = fs.borrow_mut();
+        let id = fs.next_id;
+        fs.next_id += 1;
+        fs.blobs.insert(id, blob);
+        fs.entries.insert(path.to_string(), Entry::Blob { id, size });
+        fs.recount();
+    });
+}
+
+/// Whether a virtual path is registered.
+pub fn exists(path: &str) -> bool {
+    FS.with(|fs| fs.borrow().entries.contains_key(path))
+}
+
+/// Remove one virtual file (a stale generated proxy); its cached Blob chunks go with it.
+pub fn remove(path: &str) {
+    FS.with(|fs| {
+        let mut fs = fs.borrow_mut();
+        if let Some(Entry::Blob { id, .. }) = fs.entries.remove(path) {
+            fs.blobs.remove(&id);
+            fs.chunks.retain(|(blob_id, _), _| *blob_id != id);
+            fs.failed.retain(|(blob_id, _), _| *blob_id != id);
+            fs.inflight.retain(|(blob_id, _)| *blob_id != id);
+        }
+        fs.recount();
+    });
+}
+
 /// Remove a host-owned virtual subtree and any cached Blob data below it.
 pub fn remove_prefix(prefix: &str) {
     FS.with(|fs| {
@@ -380,6 +413,14 @@ impl Services for WebServices {
         if let Some(rel) = path.strip_prefix("/opfs/") {
             crate::opfs::write(rel.to_string(), data.to_vec());
         }
+        // A generated proxy (media.createProxies on this build) lands in the file table for this
+        // session and is mirrored into OPFS, so a recovered project's `/proxies/` references
+        // resolve after a reload; it is never offered as a download.
+        if let Some(name) = path.strip_prefix("/proxies/") {
+            if !name.is_empty() && crate::opfs::available() {
+                crate::opfs::write(format!("proxies/{name}"), data.to_vec());
+            }
+        }
         let hook = FS.with(|fs| {
             let mut fs = fs.borrow_mut();
             fs.entries.insert(path.to_string(), Entry::Mem(Arc::from(data)));
@@ -388,9 +429,10 @@ impl Services for WebServices {
         // Files under `/bridge/` belong to a headless `FilmCraftBridge` session: keep them in the
         // virtual file table (the bridge reads them back with `readFile`) but never offer them as
         // browser downloads or hand them to an embedding host — only the visible app's own writes
-        // go to `on_write`.
+        // go to `on_write`. Generated proxies under `/proxies/` are the same: internal files.
         if !path.starts_with("/opfs/")
             && !path.starts_with("/bridge/")
+            && !path.starts_with("/proxies/")
             && let Some(h) = hook
         {
             h(path, data);

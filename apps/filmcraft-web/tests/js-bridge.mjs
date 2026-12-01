@@ -207,4 +207,36 @@ assert.throws(() => bridge.inspect("project"), /still running/);
 await slowExport;
 assert.equal(bridge.pumpJobs(20), false, "the busy flag is released when the operation settles");
 
-console.log("JS bridge: CLI command parity, run, errors, limits, concurrency, render, batch import, media probes, export, and project round-trip passed");
+// The 480p proxy pipeline on the in-memory (wasm) host: a movie imported into the bridge gets a
+// stepped proxy job (it does not run where it is started), which `pumpJobs` advances until the
+// finished proxy lands in the bridge's virtual filesystem and attaches to the clip.
+{
+  const wide = await bridge.execute("file.newSequence", { name: "Proxy source", fromItem: matte.item, width: 960, height: 540 });
+  await bridge.execute("sequence.open", { item: wide.sequence });
+  await bridge.execute("timeline.place", { item: matte.item, time: 0 });
+  const src = await bridge.exportMedia({ format: "h264", path: "proxy-src.mp4", range: "custom", startSeconds: 0, endSeconds: 0.4, audio: false });
+  const importedMp4 = await bridge.importFile("proxy-src.mp4", bridge.readFile(src.path));
+  assert.equal(importedMp4.errors.length, 0);
+  const destination = importedMp4.paths[0].replace(/\/[^/]+$/, "");
+  const created = await bridge.execute("media.createProxies", { item: importedMp4.items[0], preset: "h264_480p", destination, suffix: "12-34" });
+  const outPath = created.outputs[0].path;
+  assert.ok(outPath.endsWith("_Proxy 12-34.mp4"), `the suffix names the proxy: ${outPath}`);
+  let guard = 0;
+  while (bridge.pumpJobs(20) && guard++ < 5000) {}
+  assert.ok(guard < 5000, "the stepped proxy job finishes");
+  const jobs = await bridge.execute("jobs.list", {});
+  const proxyJob = jobs.find((j) => j.id === created.job);
+  assert.ok(proxyJob, "the job is listed");
+  assert.equal(proxyJob.finished, true);
+  assert.equal(proxyJob.result.error, undefined, `the proxy job succeeded: ${JSON.stringify(proxyJob)}`);
+  assert.ok(bridge.files().some((f) => f.path === outPath && f.size > 0), "the proxy is in the virtual filesystem");
+  const proxyBytes = bridge.readFile(outPath);
+  assert.equal(Buffer.from(proxyBytes.subarray(4, 8)).toString(), "ftyp", "the proxy is an MP4");
+  // a second create with the same suffix reuses the existing file: it is already taken, so the
+  // name is numbered — the browser's auto-proxy path checks existence itself and attaches instead
+  const again = await bridge.execute("media.createProxies", { item: importedMp4.items[0], preset: "h264_480p", destination, suffix: "12-34", attach: false });
+  assert.notEqual(again.outputs[0].path, outPath, "a taken name is never replaced");
+  await bridge.pumpJobs(20);
+}
+
+console.log("JS bridge: CLI command parity, run, errors, limits, concurrency, render, batch import, media probes, export, project round-trip, and the stepped 480p proxy pipeline passed");

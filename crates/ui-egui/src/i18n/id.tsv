@@ -3690,3 +3690,6 @@
 	Toggle Color Grading Section	Aktifkan/Nonaktifkan Bagian Gradasi Warna
 	Color Grading Section	Bagian Gradasi Warna
 	Read Video Scopes	Baca Skop Video
+	Create 480p proxies on import	Buat proksi 480p saat impor
+	Fast scrub preview (proxies, no effects)	Pratinjau geser cepat (proksi, tanpa efek)
+	Imported movies queue an H.264 480p proxy (media already at 480p or smaller is skipped). While the pointer scrubs, the Program preview reads attached proxies and skips standard effects; the paused picture, playback and export always use full-resolution media. The browser build turns both on by default.	Film yang diimpor mengantre proksi H.264 480p (media yang sudah 480p atau lebih kecil dilewati). Saat penunjuk menggeser, pratinjau Program membaca proksi terlampir dan melewati efek standar; gambar yang dijeda, pemutaran, dan ekspor selalu menggunakan media resolusi penuh. Build peramban mengaktifkan keduanya secara bawaan.

@@ -256,6 +256,14 @@ pub struct MediaPrefs {
     /// "Enable proxies": playback and monitors read attached proxies (the monitors' Toggle
     /// Proxies button). Export always uses full-resolution media.
     pub enable_proxies: bool,
+    /// "Create 480p proxies on import": movie imports queue an H.264 480p proxy job on hosts that
+    /// encode in memory (the browser build turns this on at start-up).
+    pub auto_proxies: bool,
+    /// "Fast scrub preview": while the pointer scrubs, the Program frame is keyed as a scrub
+    /// preview — attached proxies read whatever the toggle says, and standard effects are skipped
+    /// — so the drag pays 480p decode and a bare composite. The paused frame, playback and
+    /// export always render full quality. The browser build turns this on at start-up.
+    pub scrub_preview: bool,
     pub allow_duplicate_media: bool,
     pub create_folder_for_imported_projects: bool,
     pub auto_hide_dependent_clips: bool,
@@ -280,6 +288,8 @@ impl Default for MediaPrefs {
             enable_xmp_linking: false,
             include_captions_on_import: true,
             enable_proxies: false,
+            auto_proxies: false,
+            scrub_preview: false,
             allow_duplicate_media: false,
             create_folder_for_imported_projects: false,
             auto_hide_dependent_clips: false,

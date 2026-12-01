@@ -23,7 +23,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::commands::{CommandSpec, always, bad, bool_p, str_p, u64_p};
-use crate::{EngineError, Result, Session};
+use crate::{EngineError, Result, Services, Session};
 
 /// A proxy / transcode preset.
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -32,13 +32,16 @@ pub struct Preset {
     pub label: &'static str,
     #[serde(skip)]
     pub format: Format,
-    /// Frame size relative to the original.
+    /// Frame size relative to the original (`fit_height` is 0), else ignored.
     pub scale: f32,
     /// ProRes flavour (`proxy`, `lt`, `hq`) for ProRes presets.
     pub prores: &'static str,
     pub extension: &'static str,
     /// Offered for proxies (else only for transcodes).
     pub proxy: bool,
+    /// When not 0, the preset fits the picture within this many lines instead of scaling by
+    /// `scale` (the web's 480p proxies: media already at or under it needs none).
+    pub fit_height: u16,
 }
 
 pub const PRESETS: &[Preset] = &[
@@ -50,15 +53,82 @@ pub const PRESETS: &[Preset] = &[
         prores: "proxy",
         extension: "mov",
         proxy: true,
+        fit_height: 0,
     },
-    Preset { id: "prores_proxy_half", label: "ProRes 422 Proxy, ½ size", format: Format::ProRes, scale: 0.5, prores: "proxy", extension: "mov", proxy: true },
-    Preset { id: "prores_lt_half", label: "ProRes 422 LT, ½ size", format: Format::ProRes, scale: 0.5, prores: "lt", extension: "mov", proxy: true },
-    Preset { id: "h264_quarter", label: "H.264, ¼ size", format: Format::H264, scale: 0.25, prores: "", extension: "mp4", proxy: true },
-    Preset { id: "h264_half", label: "H.264, ½ size", format: Format::H264, scale: 0.5, prores: "", extension: "mp4", proxy: true },
-    Preset { id: "prores_lt", label: "ProRes 422 LT (full size)", format: Format::ProRes, scale: 1.0, prores: "lt", extension: "mov", proxy: false },
-    Preset { id: "prores_hq", label: "ProRes 422 HQ (full size)", format: Format::ProRes, scale: 1.0, prores: "hq", extension: "mov", proxy: false },
-    Preset { id: "h264", label: "H.264 (full size)", format: Format::H264, scale: 1.0, prores: "", extension: "mp4", proxy: false },
+    Preset {
+        id: "prores_proxy_half",
+        label: "ProRes 422 Proxy, ½ size",
+        format: Format::ProRes,
+        scale: 0.5,
+        prores: "proxy",
+        extension: "mov",
+        proxy: true,
+        fit_height: 0,
+    },
+    Preset {
+        id: "prores_lt_half",
+        label: "ProRes 422 LT, ½ size",
+        format: Format::ProRes,
+        scale: 0.5,
+        prores: "lt",
+        extension: "mov",
+        proxy: true,
+        fit_height: 0,
+    },
+    Preset { id: "h264_quarter", label: "H.264, ¼ size", format: Format::H264, scale: 0.25, prores: "", extension: "mp4", proxy: true, fit_height: 0 },
+    Preset { id: "h264_half", label: "H.264, ½ size", format: Format::H264, scale: 0.5, prores: "", extension: "mp4", proxy: true, fit_height: 0 },
+    Preset { id: "h264_480p", label: "H.264 480p (fit)", format: Format::H264, scale: 0.0, prores: "", extension: "mp4", proxy: true, fit_height: 480 },
+    Preset {
+        id: "prores_lt",
+        label: "ProRes 422 LT (full size)",
+        format: Format::ProRes,
+        scale: 1.0,
+        prores: "lt",
+        extension: "mov",
+        proxy: false,
+        fit_height: 0,
+    },
+    Preset {
+        id: "prores_hq",
+        label: "ProRes 422 HQ (full size)",
+        format: Format::ProRes,
+        scale: 1.0,
+        prores: "hq",
+        extension: "mov",
+        proxy: false,
+        fit_height: 0,
+    },
+    Preset { id: "h264", label: "H.264 (full size)", format: Format::H264, scale: 1.0, prores: "", extension: "mp4", proxy: false, fit_height: 0 },
 ];
+
+/// The proxy preset the browser's automatic proxies are made with (`import.rs`): a 480p H.264
+/// file decodes 4.47× cheaper than the 1080p original on this engine's own decoder
+/// (`crates/codecs/tests/h264_scale_profiling.rs`), and `FrameRequest.scale` cannot reach the
+/// decoder, so the small file is what saves the work.
+pub const DEFAULT_WEB_PROXY_PRESET: &str = "h264_480p";
+
+/// The frame size a preset transcodes `clip` to, relative to its source (1.0 = full). A fit
+/// preset (`fit_height > 0`) targets that many lines — and is `None` for media already at or
+/// under it: a same-size proxy saves nothing. Both output sides have to land even (H.264 4:2:0
+/// chroma): the height steps down from the fit until the scaled width rounds to an even number,
+/// which takes at most one step.
+fn preset_scale(pr: &Preset, clip: &MediaClip) -> Option<f32> {
+    if pr.fit_height == 0 {
+        return Some(pr.scale);
+    }
+    let v = clip.info.video.as_ref()?;
+    if v.height <= u32::from(pr.fit_height) {
+        return None;
+    }
+    let mut h = (u32::from(pr.fit_height) / 2 * 2).min(v.height);
+    loop {
+        let w = ((f64::from(v.width) * f64::from(h) / f64::from(v.height)).round() as u32).max(2);
+        if w % 2 == 0 || h <= 2 {
+            return Some(h as f32 / v.height.max(1) as f32);
+        }
+        h -= 2;
+    }
+}
 
 pub const DEFAULT_PROXY_PRESET: &str = "prores_proxy_quarter";
 pub const DEFAULT_TRANSCODE_PRESET: &str = "prores_lt";
@@ -106,7 +176,11 @@ pub fn transcode(
     preset: &Preset,
     progress: &Progress,
 ) -> std::result::Result<Report, String> {
-    transcode_with_file(clip, name, src, range, Dest { path: out, file: None }, preset, progress)
+    let scale =
+        preset_scale(preset, clip).ok_or_else(|| format!("{name} is already at or under {} lines; a proxy of it would not be smaller", preset.fit_height))?;
+    let (project, item, seq, settings) = transcode_setup(clip, name, src.clone(), range, out, preset, scale, None)?;
+    let provider = move |id: ItemId| (id == item).then(|| src.clone());
+    filmcraft_export::export(&project, seq, &settings, &provider, progress).map_err(|e| e.to_string())
 }
 
 /// Output path, plus the already-open file to write into when the caller holds one.
@@ -122,9 +196,28 @@ fn transcode_with_file(
     range: Option<TimeRange>,
     dest: Dest<'_>,
     preset: &Preset,
+    scale: f32,
     progress: &Progress,
 ) -> std::result::Result<Report, String> {
-    let Dest { path: out, file: output_file } = dest;
+    let (project, item, seq, settings) = transcode_setup(clip, name, src.clone(), range, dest.path, preset, scale, dest.file)?;
+    let provider = move |id: ItemId| (id == item).then(|| src.clone());
+    filmcraft_export::export(&project, seq, &settings, &provider, progress).map_err(|e| e.to_string())
+}
+
+/// The one-clip project, its media item and sequence, and the export settings a transcode of
+/// `clip` to `out` runs with. The blocking path ([`transcode`], [`transcode_with_file`]) and the
+/// stepped browser path (one `Exporter` per task, pumped by `Session::pump_jobs`) share it;
+/// `scale` is the preset's, resolved against this clip ([`preset_scale`]).
+fn transcode_setup(
+    clip: &MediaClip,
+    name: &str,
+    src: SharedSource,
+    range: Option<TimeRange>,
+    out: &str,
+    preset: &Preset,
+    scale: f32,
+    output_file: Option<Arc<std::fs::File>>,
+) -> std::result::Result<(Arc<Project>, ItemId, ItemId, ExportSettings), String> {
     let info = &clip.info;
     let rate = clip.frame_rate();
     let mut st = SequenceSettings::default();
@@ -162,19 +255,16 @@ fn transcode_with_file(
     let settings = ExportSettings {
         format,
         path: out.to_string(),
-        scale: preset.scale,
+        scale,
         include_audio: has_a,
         quality: 85,
-        bitrate_kbps: ((info.video.as_ref().map_or(1920 * 1080, |v| v.width * v.height) as f64 * (preset.scale * preset.scale) as f64) / 200.0).max(800.0)
-            as u32,
+        bitrate_kbps: ((info.video.as_ref().map_or(1920 * 1080, |v| v.width * v.height) as f64 * (scale * scale) as f64) / 200.0).max(800.0) as u32,
         part_of_batch: true,
         prores_profile: preset.prores.to_string(),
         output_file,
         ..Default::default()
     };
-    let project = Arc::new(p);
-    let provider = move |id: ItemId| (id == item).then(|| src.clone());
-    filmcraft_export::export(&project, seq, &settings, &provider, progress).map_err(|e| e.to_string())
+    Ok((Arc::new(p), item, seq, settings))
 }
 
 /// An output created exclusively while choosing its name. Unless kept after a successful
@@ -213,16 +303,30 @@ impl Drop for ReservedOutput {
     }
 }
 
-/// Reserve a numbered output name without following a later replacement of its pathname.
-fn reserve_unique_path(dir: &Path, stem: &str, suffix: &str, ext: &str, taken: &[String]) -> Result<ReservedOutput> {
-    std::fs::create_dir_all(dir).map_err(|e| EngineError::Other(format!("{}: {e}", dir.display())))?;
+/// Reserve a numbered output name without following a later replacement of its pathname. On a
+/// host that encodes in memory (the browser's virtual file table) there is no file to create:
+/// the name is only checked against the table and this job's earlier picks, and the transcode's
+/// sink publishes the bytes once, when it finished — a cancelled or failed task writes nothing.
+fn reserve_unique_path(s: &Session, dir: &Path, stem: &str, suffix: &str, ext: &str, taken: &[String]) -> Result<ReservedOutput> {
+    let in_memory = s.services.export_in_memory();
+    if !in_memory {
+        std::fs::create_dir_all(dir).map_err(|e| EngineError::Other(format!("{}: {e}", dir.display())))?;
+    }
     let mut n = 1;
     loop {
         let name = if n == 1 { format!("{stem}{suffix}.{ext}") } else { format!("{stem}{suffix} {n}.{ext}") };
         let path = dir.join(name);
-        if taken.contains(&path.to_string_lossy().into_owned()) {
+        let p = path.to_string_lossy().into_owned();
+        if taken.contains(&p) {
             n += 1;
             continue;
+        }
+        if in_memory {
+            if s.services.file_size(&p).is_ok() {
+                n += 1;
+                continue;
+            }
+            return Ok(ReservedOutput { path, file: None, keep: false });
         }
         match std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(&path) {
             Ok(file) => {
@@ -271,12 +375,14 @@ fn items_param(s: &Session, p: &Value) -> Vec<ItemId> {
     }
 }
 
-/// Start a background transcode job over `work` (item, output path, preset). Returns the job id.
-fn start_job(s: &mut Session, label: String, work: Vec<(ItemId, ReservedOutput, &'static Preset)>, on_done: OnDone, wait: bool) -> Result<u64> {
+/// Start a background transcode job over `work` (item, output, preset, resolved scale). Returns
+/// the job id. A host that encodes exports in memory (the browser) has no worker threads: the
+/// tasks then run as a stepped export pumped by `Session::pump_jobs` ([`start_stepped_job`]).
+fn start_job(s: &mut Session, label: String, work: Vec<(ItemId, ReservedOutput, &'static Preset, f32)>, on_done: OnDone, wait: bool) -> Result<u64> {
     let mut tasks = Vec::new();
     let mut total = 0;
     let mut started_from = Vec::new();
-    for (item, output, pr) in work {
+    for (item, output, pr, scale) in work {
         let (clip, path, name) = media_path(&s.project, item).ok_or_else(|| bad("media.createProxies", format!("item {} is not file media", item.0)))?;
         let src = s.media.full_res_source(&s.project, item, &*s.services).ok_or_else(|| EngineError::Other(format!("{name}: no source")))?;
         if s.media.offline_status(item).is_some() {
@@ -285,13 +391,16 @@ fn start_job(s: &mut Session, label: String, work: Vec<(ItemId, ReservedOutput, 
         let source_duration = src.info().duration;
         total += frame_count(&clip, Some(TimeRange { start: Tick::ZERO, duration: source_duration }));
         started_from.push((item, path, clip.info.duration));
-        tasks.push((item, clip, name, src, output, pr));
+        tasks.push((item, clip, name, src, output, pr, scale));
     }
     let id = s.jobs.iter().map(|j| j.id).max().unwrap_or(0) + 1;
     let job = crate::Job { id, label, progress: Default::default(), result: Default::default() };
     job.progress.total.store(total, std::sync::atomic::Ordering::Relaxed);
     let outputs: Arc<Mutex<Vec<(ItemId, String)>>> = Arc::default();
     let source_durations: Arc<Mutex<Vec<(ItemId, Tick)>>> = Arc::default();
+    if s.services.export_in_memory() {
+        return start_stepped_job(s, id, job, tasks, on_done, outputs, source_durations, started_from, wait);
+    }
     let (prog, res, outs, durs) = (job.progress.clone(), job.result.clone(), outputs.clone(), source_durations.clone());
     // Media jobs run one after another, in the order they were started (#1831); the browser has no
     // threads to wait on, and runs each job where it is started.
@@ -310,7 +419,7 @@ fn start_job(s: &mut Session, label: String, work: Vec<(ItemId, ReservedOutput, 
         let mut bytes = 0;
         let mut err = None;
         let n = tasks.len();
-        for (k, (item, clip, name, src, mut output, pr)) in tasks.into_iter().enumerate() {
+        for (k, (item, clip, name, src, mut output, pr, scale)) in tasks.into_iter().enumerate() {
             if prog.cancel.load(std::sync::atomic::Ordering::Relaxed) {
                 err = Some("cancelled".to_string());
                 break;
@@ -322,7 +431,7 @@ fn start_job(s: &mut Session, label: String, work: Vec<(ItemId, ReservedOutput, 
             let src = pool.own_source(&project, item, &*services).unwrap_or(src);
             // the length of the file actually transcoded: the cached source may be an older read of it
             let source_duration = src.info().duration;
-            match transcode_with_file(&clip, &name, src, None, Dest { path: &out, file: output.file() }, pr, &prog) {
+            match transcode_with_file(&clip, &name, src, None, Dest { path: &out, file: output.file() }, pr, scale, &prog) {
                 Ok(r) => {
                     bytes += r.bytes;
                     output.preserve();
@@ -371,6 +480,158 @@ fn start_job(s: &mut Session, label: String, work: Vec<(ItemId, ReservedOutput, 
         poll(s);
     } else {
         std::thread::Builder::new().name("filmcraft-proxies".into()).spawn(run).map_err(|e| EngineError::Other(e.to_string()))?;
+    }
+    Ok(id)
+}
+
+/// One clip of an in-memory-host (browser) proxy job.
+struct MemTask {
+    item: ItemId,
+    clip: MediaClip,
+    name: String,
+    src: SharedSource,
+    /// The opened source's length, as of the copy this task transcodes (filled when it starts).
+    duration: Tick,
+    out: String,
+    preset: &'static Preset,
+    scale: f32,
+}
+
+/// Start one task of an in-memory proxy job: its own copy of the file (so the monitors keep their
+/// decoder), the shared one-clip transcode project, and a batch-1 `Exporter` for it.
+fn start_mem_task(
+    pool: &Arc<crate::MediaPool>,
+    project: &Arc<Project>,
+    services: &Arc<dyn Services>,
+    prog: &Progress,
+    sink: &filmcraft_export::OutputSink,
+    mut task: MemTask,
+    k: usize,
+    n: usize,
+) -> std::result::Result<(MemTask, filmcraft_export::Exporter, crate::SingleSource), String> {
+    *prog.status.lock().unwrap_or_else(|e| e.into_inner()) = format!("{} ({k} of {n})", task.name);
+    // its own copy of the file, like the native worker opens on its thread
+    let src = pool.own_source(project, task.item, &**services).unwrap_or_else(|| task.src.clone());
+    task.duration = src.info().duration;
+    let (p, item, seq, mut settings) = transcode_setup(&task.clip, &task.name, src.clone(), None, &task.out, task.preset, task.scale, None)?;
+    settings.sink = Some(sink.clone());
+    let mut exporter = filmcraft_export::Exporter::new(p, seq, &settings, prog).map_err(|e| e.to_string())?;
+    exporter.set_batch(1);
+    Ok((task, exporter, crate::SingleSource { item, src }))
+}
+
+/// The running state of a stepped proxy job: the task being transcoded, the ones still queued,
+/// and everything they need (each continuation consumes the `Chain` and returns the next one).
+struct MemChain {
+    pool: Arc<crate::MediaPool>,
+    project: Arc<Project>,
+    services: Arc<dyn Services>,
+    prog: Arc<Progress>,
+    res: Arc<Mutex<Option<std::result::Result<Report, String>>>>,
+    outs: Arc<Mutex<Vec<(ItemId, String)>>>,
+    durs: Arc<Mutex<Vec<(ItemId, Tick)>>>,
+    sink: filmcraft_export::OutputSink,
+    queue: std::collections::VecDeque<MemTask>,
+    current: MemTask,
+    started: usize,
+    n: usize,
+    t0: web_time::Instant,
+    bytes: u64,
+}
+
+/// One link of the chain: record the finished task's output, start the next (returning the link
+/// after it), or finish the job with the aggregate report when none remain.
+fn mem_next(mut c: MemChain) -> crate::NextTask {
+    crate::NextTask(Box::new(move |r: Report| {
+        c.outs.lock().unwrap_or_else(|e| e.into_inner()).push((c.current.item, c.current.out.clone()));
+        c.durs.lock().unwrap_or_else(|e| e.into_inner()).push((c.current.item, c.current.duration));
+        c.bytes += r.bytes;
+        match c.queue.pop_front() {
+            Some(t) => {
+                c.started += 1;
+                let k = c.started;
+                let (task, exporter, provider) = start_mem_task(&c.pool, &c.project, &c.services, &c.prog, &c.sink, t, k, c.n)?;
+                c.current = task;
+                Ok(Some((exporter, crate::SteppedProvider::One(provider), mem_next(c))))
+            }
+            None => {
+                let secs = c.t0.elapsed().as_secs_f64();
+                let frames = c.prog.done.load(std::sync::atomic::Ordering::Relaxed);
+                *c.prog.status.lock().unwrap_or_else(|e| e.into_inner()) = format!("Done in {secs:.1}s");
+                c.prog.finished.store(true, std::sync::atomic::Ordering::Relaxed);
+                *c.res.lock().unwrap_or_else(|e| e.into_inner()) = Some(Ok(Report {
+                    path: String::new(),
+                    frames,
+                    seconds: secs,
+                    bytes: c.bytes,
+                    render_fps: frames as f64 / secs.max(1e-6),
+                    ..Default::default()
+                }));
+                Ok(None)
+            }
+        }
+    }))
+}
+
+/// The in-memory-host variant of [`start_job`]: no threads, so the tasks run one `Exporter` at a
+/// time under the one job id, advanced by `Session::pump_jobs` between UI frames. A finished
+/// task's output goes to the same `outputs`/`source_durations` the native worker fills, so
+/// `poll` attaches them exactly as natively; a task that fails or is cancelled ends the job with
+/// that error, keeping the outputs already made (the native loop's `break` semantics).
+#[allow(clippy::too_many_arguments)]
+fn start_stepped_job(
+    s: &mut Session,
+    id: u64,
+    job: crate::Job,
+    tasks: Vec<(ItemId, MediaClip, String, SharedSource, ReservedOutput, &'static Preset, f32)>,
+    on_done: OnDone,
+    outputs: Arc<Mutex<Vec<(ItemId, String)>>>,
+    source_durations: Arc<Mutex<Vec<(ItemId, Tick)>>>,
+    started_from: Vec<(ItemId, String, Tick)>,
+    wait: bool,
+) -> Result<u64> {
+    let (pool, project, services) = (s.media.clone(), s.project.clone(), s.services.clone());
+    let (prog, res) = (job.progress.clone(), job.result.clone());
+    let sink_services = services.clone();
+    let sink = filmcraft_export::OutputSink(Arc::new(move |path: &str, data: Vec<u8>| sink_services.write_file(path, &data)));
+    let mut queue: std::collections::VecDeque<MemTask> = tasks
+        .into_iter()
+        .map(|(item, clip, name, src, mut output, preset, scale)| {
+            // no file was created to reserve the name: keep it, the sink publishes the bytes once
+            output.preserve();
+            MemTask { item, duration: src.info().duration, clip, name, src, out: output.path().to_string_lossy().into_owned(), preset, scale }
+        })
+        .collect();
+    let n = queue.len();
+    let first = queue.pop_front().ok_or_else(|| bad("media.createProxies", "nothing to proxy"))?;
+    let (current, exporter, provider) = start_mem_task(&pool, &project, &services, &prog, &sink, first, 1, n).map_err(EngineError::Other)?;
+    let next = mem_next(MemChain {
+        pool,
+        project,
+        services,
+        prog: prog.clone(),
+        res: res.clone(),
+        outs: outputs.clone(),
+        durs: source_durations.clone(),
+        sink,
+        queue,
+        current,
+        started: 1,
+        n,
+        t0: web_time::Instant::now(),
+        bytes: 0,
+    });
+    s.jobs.push(job);
+    s.media_jobs.push(PendingJob { job: id, on_done, outputs, source_durations, started_from, epoch: s.document_epoch });
+    s.stepped.push(crate::SteppedJob { job: id, exporter, provider: crate::SteppedProvider::One(provider), progress: prog, result: res, next: Some(next) });
+    if wait {
+        loop {
+            let done = s.jobs.iter().any(|j| j.id == id && j.progress.finished.load(std::sync::atomic::Ordering::Relaxed));
+            if done || !s.pump_jobs(std::time::Duration::from_millis(20)) {
+                break;
+            }
+        }
+        poll(s);
     }
     Ok(id)
 }
@@ -488,12 +749,21 @@ pub fn proxy_dir(media: &str, dest: Option<&str>) -> PathBuf {
     }
 }
 
-/// `media.createProxies {items?, preset?, destination?, wait?}`.
+/// `media.createProxies {items?, preset?, destination?, suffix?, attach?, wait?}`.
+///
+/// On a host that encodes exports in memory (the browser), the outputs go under `/proxies` in the
+/// virtual file table (unless `destination` says otherwise); `suffix` names them content-fully
+/// (`<stem>_Proxy <suffix>.<ext>`) so the caller can find, reuse and evict them.
 pub fn create(s: &mut Session, p: &Value) -> Result<Value> {
     let pr = preset(str_p(p, "preset").unwrap_or(DEFAULT_PROXY_PRESET)).ok_or_else(|| bad("media.createProxies", "unknown preset (see media.proxyPresets)"))?;
     let items = items_param(s, p);
-    // default: Project Settings ▸ Scratch Disks ▸ Captured and Generated, else next to the media
+    let suffix = str_p(p, "suffix").unwrap_or("");
+    // default: Project Settings ▸ Scratch Disks ▸ Captured and Generated, else next to the media;
+    // a host that encodes in memory has no disk folders — its virtual /proxies is the default
     let dest = str_p(p, "destination").map(str::to_string).or_else(|| {
+        if s.services.export_in_memory() {
+            return Some("/proxies".into());
+        }
         crate::project_tools::trusted_scratch(s.project.settings.scratch.captured.as_deref(), s.path.as_deref(), &s.prefs.auto_save.scratch_folders)
             .map(|d| d.join("Proxies").to_string_lossy().into_owned())
     });
@@ -509,6 +779,10 @@ pub fn create(s: &mut Session, p: &Value) -> Result<Value> {
             skipped.push(json!({"item": i.0, "reason": format!("{name} has no video to proxy")}));
             continue;
         }
+        let Some(scale) = preset_scale(pr, &clip) else {
+            skipped.push(json!({"item": i.0, "reason": format!("{name} is already at or under {} lines", pr.fit_height)}));
+            continue;
+        };
         let path = match s.media.follow(&path) {
             Ok(file) => file,
             Err(why) => {
@@ -517,15 +791,16 @@ pub fn create(s: &mut Session, p: &Value) -> Result<Value> {
             }
         };
         let stem = Path::new(&path).file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or(name);
-        let output = reserve_unique_path(&proxy_dir(&path, dest.as_deref()), &stem, "_Proxy", pr.extension, &taken)?;
+        let suffix = if suffix.is_empty() { "_Proxy".to_string() } else { format!("_Proxy {suffix}") };
+        let output = reserve_unique_path(s, &proxy_dir(&path, dest.as_deref()), &stem, &suffix, pr.extension, &taken)?;
         let out = output.path().to_string_lossy().into_owned();
         taken.push(out.clone());
-        work.push((i, output, pr));
+        work.push((i, output, pr, scale));
     }
     if work.is_empty() {
         return Err(EngineError::Other(format!("nothing to proxy: {}", skipped.iter().filter_map(|v| v["reason"].as_str()).collect::<Vec<_>>().join("; "))));
     }
-    let outputs: Vec<Value> = work.iter().map(|(i, o, _)| json!({"item": i.0, "path": o.path()})).collect();
+    let outputs: Vec<Value> = work.iter().map(|(i, o, _, _)| json!({"item": i.0, "path": o.path()})).collect();
     let n = work.len();
     let label = format!("Create Proxies ({n} clip{})", if n == 1 { "" } else { "s" });
     let attach = bool_p(p, "attach").unwrap_or(true);
@@ -636,15 +911,16 @@ pub fn ingest(s: &mut Session, items: &[ItemId]) -> Result<Value> {
                 if clip.info.video.is_none() {
                     continue;
                 }
+                let Some(scale) = preset_scale(pr, &clip) else { continue };
                 let dir = match &destination {
                     Some(d) => d.clone(),
                     _ => Path::new(&path).parent().unwrap_or(Path::new(".")).join("Ingested Media"),
                 };
                 let stem = Path::new(&path).file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or(name);
-                let output = reserve_unique_path(&dir, &stem, "", pr.extension, &taken)?;
+                let output = reserve_unique_path(s, &dir, &stem, "", pr.extension, &taken)?;
                 let out = output.path().to_string_lossy().into_owned();
                 taken.push(out.clone());
-                work.push((i, output, pr));
+                work.push((i, output, pr, scale));
             }
             if !work.is_empty() {
                 let id = start_job(s, format!("Ingest: transcode {} clip(s)", work.len()), work, OnDone::ReplaceMedia, false)?;
@@ -663,7 +939,7 @@ pub fn commands() -> Vec<CommandSpec> {
             label: "Create Proxies…",
             menu: &["Clip", "Proxy"],
             shortcut: None,
-            params: r#"{"items":[id]?,"preset":"prores_proxy_quarter|prores_proxy_half|prores_lt_half|h264_quarter|h264_half"?,"destination":str?,"attach":bool=true,"wait":bool=false}"#,
+            params: r#"{"items":[id]?,"preset":"prores_proxy_quarter|prores_proxy_half|prores_lt_half|h264_quarter|h264_half|h264_480p"?,"destination":str?,"suffix":str?,"attach":bool=true,"wait":bool=false}"#,
             enabled: has_file_media,
             run: create,
             journal: true,

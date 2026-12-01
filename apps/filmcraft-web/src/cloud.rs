@@ -178,9 +178,12 @@ async fn import_asset(id: &str, options: &JsValue) -> Result<JsValue, JsValue> {
     let use_proxy = options.get("useProxy").and_then(Value::as_bool).unwrap_or(true);
     let assets = list_assets().await?;
     let asset = assets.into_iter().find(|asset| asset.id == id).ok_or_else(|| js_error("cloud asset not found"))?;
+    // the import must not also queue the browser's own 480p proxy (import.rs) when the cloud
+    // proxy is about to be attached: the last attach would win
+    let cloud_proxy = use_proxy && asset.proxy.as_ref().is_some_and(|proxy| cloud_rules::proxy_is_current(proxy.source_etag.as_deref(), &asset.source.etag));
     let source_url = format!("{}{ASSETS_PATH}/{}/source", base_url(), asset.id);
     let source = file_from_response(fetch(&source_url, &web_sys::RequestInit::new()).await?, &asset.source.etag, &asset.source.name).await?;
-    let imported = crate::import::import_files(vec![source]).await;
+    let imported = crate::import::import_files_with(vec![source], !cloud_proxy).await;
     if imported.get("errors").and_then(Value::as_array).is_some_and(|errors| !errors.is_empty()) {
         let message = imported["errors"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join("; ");
         return Err(js_error(&format!("cloud source import failed: {message}")));

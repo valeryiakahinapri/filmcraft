@@ -3778,3 +3778,6 @@
 	Toggle Color Grading Section	切换色彩分级分区
 	Color Grading Section	色彩分级分区
 	Read Video Scopes	读取视频示波器
+	Create 480p proxies on import	导入时创建 480p 代理
+	Fast scrub preview (proxies, no effects)	快速刮擦预览（使用代理，无效果）
+	Imported movies queue an H.264 480p proxy (media already at 480p or smaller is skipped). While the pointer scrubs, the Program preview reads attached proxies and skips standard effects; the paused picture, playback and export always use full-resolution media. The browser build turns both on by default.	导入的影片会排队生成 H.264 480p 代理（已经是 480p 或更小的媒体会跳过）。指针刮擦时，节目预览读取已附加的代理并跳过标准效果；暂停画面、播放和导出始终使用全分辨率媒体。浏览器版本默认开启这两项。
