@@ -416,10 +416,11 @@ impl Services for WebServices {
         // A generated proxy (media.createProxies on this build) lands in the file table for this
         // session and is mirrored into OPFS, so a recovered project's `/proxies/` references
         // resolve after a reload; it is never offered as a download.
-        if let Some(name) = path.strip_prefix("/proxies/") {
-            if !name.is_empty() && crate::opfs::available() {
-                crate::opfs::write(format!("proxies/{name}"), data.to_vec());
-            }
+        if let Some(name) = path.strip_prefix("/proxies/")
+            && !name.is_empty()
+            && crate::opfs::available()
+        {
+            crate::opfs::write(format!("proxies/{name}"), data.to_vec());
         }
         let hook = FS.with(|fs| {
             let mut fs = fs.borrow_mut();

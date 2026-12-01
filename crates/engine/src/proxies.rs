@@ -123,7 +123,7 @@ fn preset_scale(pr: &Preset, clip: &MediaClip) -> Option<f32> {
     let mut h = (u32::from(pr.fit_height) / 2 * 2).min(v.height);
     loop {
         let w = ((f64::from(v.width) * f64::from(h) / f64::from(v.height)).round() as u32).max(2);
-        if w % 2 == 0 || h <= 2 {
+        if w.is_multiple_of(2) || h <= 2 {
             return Some(h as f32 / v.height.max(1) as f32);
         }
         h -= 2;
@@ -189,6 +189,7 @@ struct Dest<'a> {
     file: Option<Arc<std::fs::File>>,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn transcode_with_file(
     clip: &MediaClip,
     name: &str,
@@ -208,6 +209,7 @@ fn transcode_with_file(
 /// `clip` to `out` runs with. The blocking path ([`transcode`], [`transcode_with_file`]) and the
 /// stepped browser path (one `Exporter` per task, pumped by `Session::pump_jobs`) share it;
 /// `scale` is the preset's, resolved against this clip ([`preset_scale`]).
+#[allow(clippy::too_many_arguments)]
 fn transcode_setup(
     clip: &MediaClip,
     name: &str,
@@ -499,6 +501,7 @@ struct MemTask {
 
 /// Start one task of an in-memory proxy job: its own copy of the file (so the monitors keep their
 /// decoder), the shared one-clip transcode project, and a batch-1 `Exporter` for it.
+#[allow(clippy::too_many_arguments)]
 fn start_mem_task(
     pool: &Arc<crate::MediaPool>,
     project: &Arc<Project>,
