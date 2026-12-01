@@ -756,68 +756,80 @@ impl Session {
     /// Advance stepped jobs ([`SteppedJob`]) for up to `budget` (at least one step, unless the
     /// budget is zero: a scrub drag then steps nothing, and the jobs wait for the release pass).
     /// Returns whether jobs remain. A job whose media is still loading waits for the next call.
+    ///
+    /// Finished media jobs (proxies, ingest) are applied on the way out — the UI frame loop
+    /// calls [`Session::poll_persistence`] every frame anyway, but a host without one (the
+    /// headless bridge, pumped by `pumpJobs`) gets the same contract: an attached proxy appears
+    /// on the same pump that finished its job. [`proxies::poll`] is idempotent, so the UI's own
+    /// call right after finds nothing left to apply.
     pub fn pump_jobs(&mut self, budget: std::time::Duration) -> bool {
         export_tools::pump_queue(self, false);
-        if budget.is_zero() {
-            return !self.stepped.is_empty() || self.export_queue.is_active();
-        }
-        let t0 = web_time::Instant::now();
-        while let Some(j) = self.stepped.first_mut() {
-            match j.exporter.step(&j.provider, &j.progress) {
-                Ok(filmcraft_export::Step::Progress) => {}
-                Ok(filmcraft_export::Step::Pending) => return true,
-                Ok(filmcraft_export::Step::Done(r)) => {
-                    // The stepped (wasm) path has no thread closure to record the offline-media
-                    // slates, so `jobs.list`/`file.exportMedia` results would always report an
-                    // empty `offlineMedia` (CLI parity); record them like the native path does.
-                    let offline = self.export_offline.entry(j.job).or_default().clone();
-                    *offline.lock().unwrap_or_else(|e| e.into_inner()) = j.provider.offline_used();
-                    if let Some(next) = j.next.take() {
-                        // a chained job (proxies): the task's output is the continuation's to
-                        // apply, and the next task keeps the job running on the same id
-                        match next.call(r) {
-                            Ok(Some((exporter, provider, chain))) => {
-                                j.exporter = exporter;
-                                j.provider = provider;
-                                j.next = Some(chain);
-                                // the finished Exporter set it; the job is not done yet
-                                j.progress.finished.store(false, std::sync::atomic::Ordering::Relaxed);
-                                if t0.elapsed() >= budget {
-                                    break;
+        let mut pending = false;
+        if !budget.is_zero() {
+            let t0 = web_time::Instant::now();
+            while let Some(j) = self.stepped.first_mut() {
+                match j.exporter.step(&j.provider, &j.progress) {
+                    Ok(filmcraft_export::Step::Progress) => {}
+                    Ok(filmcraft_export::Step::Pending) => {
+                        pending = true;
+                        break;
+                    }
+                    Ok(filmcraft_export::Step::Done(r)) => {
+                        // The stepped (wasm) path has no thread closure to record the offline-media
+                        // slates, so `jobs.list`/`file.exportMedia` results would always report an
+                        // empty `offlineMedia` (CLI parity); record them like the native path does.
+                        let offline = self.export_offline.entry(j.job).or_default().clone();
+                        *offline.lock().unwrap_or_else(|e| e.into_inner()) = j.provider.offline_used();
+                        if let Some(next) = j.next.take() {
+                            // a chained job (proxies): the task's output is the continuation's to
+                            // apply, and the next task keeps the job running on the same id
+                            match next.call(r) {
+                                Ok(Some((exporter, provider, chain))) => {
+                                    j.exporter = exporter;
+                                    j.provider = provider;
+                                    j.next = Some(chain);
+                                    // the finished Exporter set it; the job is not done yet
+                                    j.progress.finished.store(false, std::sync::atomic::Ordering::Relaxed);
+                                    if t0.elapsed() >= budget {
+                                        break;
+                                    }
+                                    continue;
                                 }
-                                continue;
+                                Ok(None) => {
+                                    self.stepped.remove(0);
+                                }
+                                Err(e) => {
+                                    let e = e.to_string();
+                                    *j.progress.error.lock().unwrap_or_else(|x| x.into_inner()) = Some(e.clone());
+                                    j.progress.finished.store(true, std::sync::atomic::Ordering::Relaxed);
+                                    *j.result.lock().unwrap_or_else(|x| x.into_inner()) = Some(Err(e));
+                                    self.stepped.remove(0);
+                                }
                             }
-                            Ok(None) => {
-                                self.stepped.remove(0);
-                            }
-                            Err(e) => {
-                                let e = e.to_string();
-                                *j.progress.error.lock().unwrap_or_else(|x| x.into_inner()) = Some(e.clone());
-                                j.progress.finished.store(true, std::sync::atomic::Ordering::Relaxed);
-                                *j.result.lock().unwrap_or_else(|x| x.into_inner()) = Some(Err(e));
-                                self.stepped.remove(0);
-                            }
+                        } else {
+                            *j.result.lock().unwrap_or_else(|e| e.into_inner()) = Some(Ok(r));
+                            self.stepped.remove(0);
                         }
-                    } else {
-                        *j.result.lock().unwrap_or_else(|e| e.into_inner()) = Some(Ok(r));
+                    }
+                    Err(e) => {
+                        let offline = self.export_offline.entry(j.job).or_default().clone();
+                        *offline.lock().unwrap_or_else(|x| x.into_inner()) = j.provider.offline_used();
+                        let e = e.to_string();
+                        *j.progress.error.lock().unwrap_or_else(|x| x.into_inner()) = Some(e.clone());
+                        j.progress.finished.store(true, std::sync::atomic::Ordering::Relaxed);
+                        *j.result.lock().unwrap_or_else(|x| x.into_inner()) = Some(Err(e));
                         self.stepped.remove(0);
                     }
                 }
-                Err(e) => {
-                    let offline = self.export_offline.entry(j.job).or_default().clone();
-                    *offline.lock().unwrap_or_else(|x| x.into_inner()) = j.provider.offline_used();
-                    let e = e.to_string();
-                    *j.progress.error.lock().unwrap_or_else(|x| x.into_inner()) = Some(e.clone());
-                    j.progress.finished.store(true, std::sync::atomic::Ordering::Relaxed);
-                    *j.result.lock().unwrap_or_else(|x| x.into_inner()) = Some(Err(e));
-                    self.stepped.remove(0);
+                if t0.elapsed() >= budget {
+                    break;
                 }
             }
-            if t0.elapsed() >= budget {
-                break;
-            }
         }
-        !self.stepped.is_empty() || self.export_queue.is_active()
+        // apply finished media jobs (proxies, ingest): the UI loop's poll_persistence does this
+        // every frame; a host without one (the headless bridge) gets the same contract here
+        proxies::poll(self);
+        pending || !self.stepped.is_empty() || self.export_queue.is_active()
     }
 
     /// Start auto-save and the crash-recovery journal (native frontends). Loads preferences from

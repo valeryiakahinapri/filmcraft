@@ -232,6 +232,24 @@ assert.equal(bridge.pumpJobs(20), false, "the busy flag is released when the ope
   assert.ok(bridge.files().some((f) => f.path === outPath && f.size > 0), "the proxy is in the virtual filesystem");
   const proxyBytes = bridge.readFile(outPath);
   assert.equal(Buffer.from(proxyBytes.subarray(4, 8)).toString(), "ftyp", "the proxy is an MP4");
+  // the pump applies finished media jobs itself (the UI loop's poll_persistence, for hosts
+  // without one): the proxy is attached, and with proxies enabled the Program frame comes from
+  // it — softer pixels than the 960×540 original at the same composite size
+  {
+    const probe = bridge.probe("proxy-480p.mp4", proxyBytes);
+    assert.equal(probe.video_streams[0].height, 478, `the generated proxy fits 480 even lines (${probe.video_streams[0].width}×${probe.video_streams[0].height})`);
+    await bridge.execute("file.newSequenceFromClip", { item: importedMp4.items[0], name: "Proxy check" });
+    await bridge.execute("media.toggleProxies", { enabled: true });
+    const viaProxy = bridge.renderFrame(0, 1.0);
+    await bridge.execute("media.toggleProxies", { enabled: false });
+    const full = bridge.renderFrame(0, 1.0);
+    assert.equal(viaProxy.width, full.width, "both render the sequence's size");
+    let differs = 0;
+    for (let i = 0; i < viaProxy.rgba.length; i += 997) {
+      if (viaProxy.rgba[i] !== full.rgba[i]) differs += 1;
+    }
+    assert.ok(differs > 0, "proxies on: the attached proxy is what the monitor reads");
+  }
   // a second create with the same suffix reuses the existing file: it is already taken, so the
   // name is numbered — the browser's auto-proxy path checks existence itself and attaches instead
   const again = await bridge.execute("media.createProxies", { item: importedMp4.items[0], preset: "h264_480p", destination, suffix: "12-34", attach: false });

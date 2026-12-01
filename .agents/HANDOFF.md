@@ -8,6 +8,67 @@ guidance.
 
 ## Published state
 
+- **This round (2026-12-01): the 480p proxy workflow ships — the scrub-latency fix that was
+  still missing.** The user reported the a5c50d3d preview "still sluggish" and was right: that
+  build gated the *request rate* (15 fps, ½ resolution, 6 ms pump) but every scrubbed frame still
+  decoded full-resolution — the committed profiling test proves `FrameRequest.scale` never
+  reaches the H.264 decoder, so 1080p decode cost ~10.5 ms/frame whatever the preview asks.
+  This round makes the small decode real, plus every other lever:
+  - **Stepped proxy jobs.** `media.createProxies` now works on hosts that encode in memory (the
+    browser): `Session::pump_jobs` advances one `Exporter` per clip under one job id, chained
+    through `NextTask` (a self-consuming continuation — a plain `FnOnce` cannot re-queue itself),
+    `SingleSource`/`SteppedProvider` feed each task's temp project, outputs land under `/proxies`
+    via `Services::write_file` and `proxies::poll` attaches them exactly as natively. A task that
+    fails keeps the outputs already made (the native `break` semantics).
+  - **`h264_480p` preset** fits the picture within 480 even-sized lines (H.264 4:2:0 needs both
+    sides even; 960×540 → 854×478, not 853.33); media at or under 480 is skipped with a reason —
+    a same-size proxy saves nothing.
+  - **Forced scrub previews.** `FrameKey::scrub` keys each Program frame asked during a scrub
+    drag apart (like `draft`): a forced provider (`MediaPool::proxy_provider`, `ProxyUse::Forced`)
+    reads attached proxies whatever the Toggle Proxies button says, and `RenderOptions.effects`
+    is off for those jobs, so a drag pays 480p decode plus a bare composite (one placed clip
+    takes the direct `to_opaque_srgb8` path). Paused frames, playback, exports and renders never
+    show a scrub preview; the release pass re-requests full quality under the ordinary key.
+  - **Less refresh while dragging.** The frame pump defers background work (thumbnails,
+    `BACKGROUND_PRIO`+) for its whole budget during a drag; stepped jobs get a **zero** budget
+    while the latch is live (nothing but the frames on screen) and 12 ms per pass otherwise.
+    Scrub audio stays off on the web (as before), and the meters idle while paused.
+  - **Two toggles, as asked.** Preferences ▸ Media ▸ "Create 480p proxies on import" (auto ON in
+    the web build; content-tagged `<stem>_Proxy <size>-<mtime>.mp4` names, re-import attaches the
+    existing proxy, a changed file's stale copies evicted from OPFS and the file table, proxies
+    mirrored to OPFS `proxies/` and restored under the paths a recovered project references) and
+    "Fast scrub preview (proxies, no effects)" (auto ON in the web build; cross-platform, off by
+    default natively). Both are ordinary preferences — turn either off and the full-resolution
+    path is what runs. `media.enableProxies`/Toggle Proxies remains the *everywhere* switch.
+    The cloud import suppresses the local proxy when it attaches its own.
+  - **The wasm H.264 encoder had been broken since the craft-libs move, silently.** The workspace
+    root carried craft-video's `threads` feature, which builds a rayon pool at `Encoder::new` —
+    wasm32 cannot build even a 1-thread pool, so every H.264 encode on the web failed with
+    "cannot build the 1-thread pool" (the per-crate target-gated re-enables in codecs/export/
+    platform were written for exactly this and the root entry defeated them). The root feature is
+    gone again; native keeps its parallel path through the target-specific entries. The browser
+    gate caught it because the proxy pipeline was the first thing to encode H.264 on wasm since
+    CI died — the `.mjs` H.264 export test would have caught it too, had it been runnable.
+  - **Browser gate on the deployed build** (hash `ba28572e35fabeb5`, wasm 53,633,654 bytes,
+    12,030,340 as `.br`, sha256 `6e9dd67b…`, rustc 1.95.0 / wasm-bindgen 0.2.129 / wasm-opt 133
+    `-O2` / brotli q11 lgwin 24, the same disclosed `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16`):
+    wasm instantiates (2.9 s) with only the expected no-adapter rethrow; the bridge catalog is
+    still 748 commands; the full proxy pipeline ran in the real browser — import of a
+    1920×1080 H.264+AAC clip, `media.createProxies` (h264_480p) as a stepped job pumped between
+    frames (**finished in 11.1 s**, 120 pumps), the proxy is 850×478 H.264 High (even sides),
+    attached (pump applies finished media jobs itself now) and genuinely what the monitor reads
+    (2,862 sampled pixel differences vs the proxies-off frame); and the decode benchmark that
+    motivated the whole round, in-browser: **1080p source 16.75 ms/frame (60 fps) vs the 480p
+    proxy 4.5 ms/frame (222 fps) — 3.72× faster**.
+  - Gates (sandbox): fmt; clippy on the touched crates natively + `filmcraft-web` on wasm32,
+    `-D warnings` (the *workspace* clippy needs alsa-dev for the desktop app's cpal, which this
+    sandbox cannot install — CI keeps that gate; the sandbox's ffprobe also lacks the APV
+    decoder, so `every_builtin_preset_exports_and_ffprobe_confirms` cannot verify APV here:
+    972 passed, that 1 env-failure; CI's ffmpeg has APV); engine lib 972+1, ui-egui lib **414**
+    (2 new frames tests), the it suite per-module **906 passed, 0 failed** (scrub_latch 5,
+    settings 16 with the new switch test). The js-bridge `.mjs` gained the stepped-proxy flow
+    (create → pumpJobs → attach → probe 478 lines → pixel-diff) but runs in CI, not this sandbox
+    (the wasm debug tree does not fit beside target/debug on this disk).
 - **This round (2026-11-30, later that day): the lost scrub-latency source is restored.** The
   first scrub pass whose source the rollback ate (see the incident bullet below) is re-done as a
   real commit from the documented design. One unified `ScrubLatch` (`scrub.rs`): the Timeline
@@ -191,26 +252,25 @@ fix them — the +23-commit upstream drift this fork has not taken is the first 
 
 ## Immediate seam for the next session
 
-1. **The scrub round is the standing user request.** The lost first pass is restored (the round
-   bullet at the top of Published state); what remains is the deep profiling the user asked for:
-   the 480p proxy pipeline as a real separate asset (the committed `h264_scale_profiling` test
-   proves a scale hint cannot substitute — 0.5-scale requests pay the full 1080p decode), tick
-   budgeting, and real-time audio preview off by default on the web (as an option). Measure with
-   the bridge's `benchmarkDecode` + `perf.stats` (decodeMs p50/p95, playheadFrame, monitor
-   fps/frameMs) and ffmpeg-generated media; the baselines are this round's profiling numbers and
-   the 11-30 smoke (avg 23.4 ms/render, 345 fps at 640×360, 1.9 % cache hit on random scrub).
-2. The CI dispatch remains a dud until billing is fixed: a fresh `build-20261130-<handoff-sha>`
+1. **The scrub round's payload has shipped** (the 2026-12-01 bullet at the top of Published
+   state): the 480p proxy pipeline, forced scrub previews, budgeted pumps and the two Media
+   switches. What remains of the standing request is *measurement in the visible editor*: the
+   browser container has no WebGPU, so the UI never starts and the gate ran through the bridge —
+   a machine with a GPU should confirm the in-UI feel (scrub with the proxy attached, effects on
+   and off, both settings flipped) with `perf.stats` before/after. The engine numbers are in: the
+   in-browser benchmark reads 16.75 ms/frame at 1080p vs 4.5 on the 480p proxy (3.72×).
+2. The CI dispatch remains a dud until billing is fixed: a fresh `build-20261201-<handoff-sha>`
    tag is pushed with this round's handoff commit. No workflow run has been created for any push
    since 2026-11-26 18:59 UTC despite Actions reporting `enabled`. Once the account can start
    jobs again, that release supersedes the local web builds with the profile-exact bundle plus
-   the macOS universal DMG. Last round's runner caveats still apply — macos-15 queue windows,
-   "Re-run failed jobs" until a runner lands.
-3. The preview `public/filmcraft/` serves **this round's restored-source build** (wasm sha
-   `1b8af79c…`, 54,014,445 bytes, 12,064,775 as `.br`, build hash `1e6a972b05d0e839`), built with
-   rustc 1.95.0, wasm-bindgen 0.2.129, wasm-opt (Binaryen 133) `-O2` and brotli q11 `--lgwin=24`,
-   the same disclosed `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16` deviation — note the wasm is
-   4.9 MB smaller than the 6bd9fa2d bundle with no functional gap found (same 748-command
-   catalog, same engine smoke); the GitHub release for `build-20261130-6bd9fa2d` is unchanged.
+   the macOS universal DMG, and the js-bridge `.mjs` (now covering the proxy flow and the H.264
+   export the `threads` bug had broken) runs there for the first time. Last round's runner
+   caveats still apply — macos-15 queue windows, "Re-run failed jobs" until a runner lands.
+3. The preview `public/filmcraft/` serves **the 2026-12-01 proxy-workflow build** (wasm sha
+   `6e9dd67b…`, 53,633,654 bytes, 12,030,340 as `.br`, build hash `ba28572e35fabeb5`), built
+   with rustc 1.95.0, wasm-bindgen 0.2.129, wasm-opt (Binaryen 133) `-O2` and brotli q11
+   `--lgwin=24`, the same disclosed `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16` deviation; the
+   GitHub release for `build-20261130-6bd9fa2d` is unchanged.
    The page is at `:3000/filmcraft/index.html` with Caddy `:81` proxying to it, and the sandbox's
    Next config now also maps the bare `/filmcraft` directory URL to the entry document (Next
    serves no directory index for public files). wasm-bindgen and wasm-opt OOM beside the resident

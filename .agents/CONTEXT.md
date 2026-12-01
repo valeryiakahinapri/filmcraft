@@ -81,13 +81,20 @@ The release pipeline applies Binaryen `-O2` after wasm-bindgen when available. T
 reduction combines WebGPU-only dependencies and omission of optional Noto Serif in the browser;
 it is not a per-module profile. A short local Node H.264 comparison measured warm O2 samples at
 about 477 ms and O3 at about 485 ms; this is workload-specific, not a general benchmark. Browser
-scrubbing is throttled and downscaled in code (every scrub surface keys on one shared latch aged
-once per UI pass; see docs/web.md); engine-level baselines now exist (2026-11-30 smoke: 345 fps
-sequential software H.264 decode at 640×360, ~23 ms per scrub render after the first seek,
-1.9 % cache hit on random scrub; and the committed `h264_scale_profiling` test: 1080p
-10.50 ms/frame, a 0.5-scale request on the same file 10.58 ms/frame still returning 1920×1080
-— `FrameRequest.scale` never reaches the H.264 decoder — versus 2.35 ms/frame for a real 480p
-file, 4.47×), but the full hot path has not been profiled in a real browser with the UI running. See
+scrubbing pulls every lever in code (every scrub surface keys on one shared latch aged once per
+UI pass; see docs/web.md): 15 fps / ½-resolution requests, a 6 ms pump budget, deferred
+thumbnail work, a zero budget for stepped jobs, no scrub audio — and, since 2026-12-01, real
+480p decodes: imported movies get an automatic H.264 480p proxy (stepped job in the browser,
+OPFS-cached and content-tagged), and a scrub drag's Program frames are keyed as scrub previews
+that read attached proxies (forced, whatever the Toggle Proxies button says) and skip standard
+effects. Both behaviours are Preferences ▸ Media switches the web build turns on and anything
+can turn off; `media.enableProxies` stays the everywhere switch. Engine-level baselines exist
+(2026-11-30 smoke: 345 fps sequential software H.264 decode at 640×360, ~23 ms per scrub render
+after the first seek, 1.9 % cache hit on random scrub; and the committed `h264_scale_profiling`
+test: 1080p 10.50 ms/frame, a 0.5-scale request on the same file 10.58 ms/frame still returning
+1920×1080 — `FrameRequest.scale` never reaches the H.264 decoder — versus 2.35 ms/frame for a
+real 480p file, 4.47×), but the full hot path has not been profiled in a real browser with the
+UI running. See
 [web build docs](../docs/web.md) for current build and API details, and
 [HANDOFF.md](HANDOFF.md) for the quality-gate record and open items. Toolchains, `target/`
 output, and any running preview servers are ephemeral across sandboxes; artifacts are in the
