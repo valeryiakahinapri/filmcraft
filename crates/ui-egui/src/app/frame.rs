@@ -59,6 +59,27 @@ impl FilmcraftApp {
             ui.ctx().set_cursor_icon(egui::CursorIcon::None);
             return;
         }
+        if self.ui.player_mode {
+            // The preview player: the Program monitor and its transport (scrub ruler, buttons,
+            // timecodes) over a black backdrop, and nothing of the editor — no header, no dock,
+            // no dialogs. Like playing an mp4 in a web player; the host drives what plays.
+            ui.painter().rect_filled(full, 0.0, egui::Color32::BLACK);
+            panels::monitor::show(self, ui, full, panels::monitor::Which::Program);
+            // a player's fullscreen affordance (the header's button is not there to click):
+            // a double click on the picture itself, not on the transport's controls
+            let on_picture = ui.ctx().input(|i| i.pointer.button_double_clicked(egui::PointerButton::Primary))
+                && ui.ctx().pointer_interact_pos().is_some_and(|pos| {
+                    self.auto.find_current("program.picture").is_some_and(|el| {
+                        let r = el.rect;
+                        pos.x >= r[0] && pos.y >= r[1] && pos.x <= r[2] && pos.y <= r[3]
+                    })
+                });
+            if on_picture {
+                let fs = !self.fullscreen(ui.ctx());
+                self.set_fullscreen(ui.ctx(), fs);
+            }
+            return;
+        }
         let header_h = if self.ui.show_header { header::HEIGHT } else { 0.0 };
         let header = egui::Rect::from_min_size(full.min, egui::vec2(full.width(), header_h));
         if self.ui.show_header {
@@ -68,6 +89,10 @@ impl FilmcraftApp {
         let body = egui::Rect::from_min_max(egui::pos2(full.min.x + 1.0, header.max.y + 1.0), egui::pos2(full.max.x - 1.0, full.max.y - status_h - 2.0));
         match self.ui.mode {
             state::Mode::Edit => self.dock_area(ui, body),
+            // With the Import stage's entry hidden the Import screen is not part of this app: the
+            // workspace it left behind shows instead, so nothing strands the user in a mode whose
+            // way back was the header entry.
+            state::Mode::Import if !self.ui.show_import_stage => self.dock_area(ui, body),
             state::Mode::Import => panels::import_mode::show(self, ui, body),
             state::Mode::Export => panels::export_mode::show(self, ui, body),
         }

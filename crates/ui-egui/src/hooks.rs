@@ -98,6 +98,13 @@ pub struct HostHooks {
     pub clipboard_media: Option<Box<dyn FnMut() -> Option<ClipboardMedia>>>,
     /// Plain text for native menu Paste; web/keyboard hosts can supply Event::Paste directly.
     pub clipboard_text: Option<Box<dyn FnMut() -> Option<String>>>,
+    /// Whole-window fullscreen, for hosts that own it another way than egui's viewport command:
+    /// eframe's web backend drops `ViewportCommand::Fullscreen`, so the browser build asks for the
+    /// Fullscreen API through this instead. Without the hook the viewport command is sent.
+    pub set_fullscreen: Option<Box<dyn FnMut(bool)>>,
+    /// Whether the window is fullscreen when the host owns it (the browser tracks it through
+    /// `fullscreenchange`). Without the hook the viewport's own report is used.
+    pub fullscreen: Option<Box<dyn Fn() -> bool>>,
 }
 
 /// What [`HostHooks::clipboard_media`] found on the system clipboard.

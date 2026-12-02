@@ -159,6 +159,10 @@ fn handle_ui_set(app: &mut FilmcraftApp, ctx: &egui::Context, p: &Value) -> Outc
         };
         app.set_mode(mode);
     }
+    // The Import stage's header entry (the Import screen stays reachable through `mode` above)
+    if let Some(v) = p.get("showImportStage").and_then(Value::as_bool) {
+        app.ui.show_import_stage = v;
+    }
     if let Some(th) = s("theme") {
         match crate::theme::ThemeKind::from_name(th) {
             Some(k) => crate::panels::settings::set_theme(app, ctx, k),
@@ -571,6 +575,7 @@ fn apply_layout_preset(app: &mut FilmcraftApp, ctx: &egui::Context, params: &Val
     app.ui.show_scopes = ui.show_scopes;
     app.ui.show_menu_bar = ui.show_menu_bar;
     app.ui.show_header = ui.show_header;
+    app.ui.show_import_stage = ui.show_import_stage;
     app.ui.show_status_bar = ui.show_status_bar;
     app.ui.mixer_fx_open = ui.mixer_fx_open;
     app.ui.keys.maximized = ui.maximized;

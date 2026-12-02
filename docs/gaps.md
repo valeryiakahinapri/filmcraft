@@ -354,13 +354,18 @@ platforms** G4, G9, G17; **performance** G16; **ecosystem** G11; **measurement**
 
 ## G20. The web app shell
 
-- **Missing:** file access, WebCodecs decode, audio in the browser build beyond what exists.
-- **Estimate:** 40–80 h. Doc: [web.md](web.md).
+- **Missing:** the platform substitutions a production embed still needs — microphone capture
+  (voice-over), clipboard file/image paste, folder pickers, AccessKit accessibility, system-font
+  CJK/RTL fallbacks, HEVC/AV1 export (no software encoder exists; see the cloud-backend strategy
+  in [web-parity.md](web-parity.md)). WebCodecs decode, WebCodecs H.264 encode (opt-in), audio,
+  OPFS storage with quota handling, streamed cloud sources and the `?player` preview player exist.
+- **Estimate:** 30–60 h. Docs: [web.md](web.md), [web-parity.md](web-parity.md).
 
 ## Revision history
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-02 | minor | G20 re-scoped: WebCodecs decode/encode, storage quota handling, streamed cloud sources and the preview player shipped; what remains are the browser-platform substitutions |
 | 2026-10-30 | minor | G14: three key languages have no catalog (Hindi, Arabic, Vietnamese); Korean, Italian, German and Russian are near-complete; Ukrainian is menus only; G13 GIF transparency retained |
 | 2026-10-12 | minor | Removed shipped items: AVI import (#598), FLAC in MP4 (#603), multicam paging, deselect on empty space (#683), Project marquee (#578), image-sequence downloads in Chrome (#378), slow interchange import (#461) |
 | 2026-10-10 | major | Created from ROADMAP.md's "Where we are lacking" (2026-10-05); re-ranked against Premiere 26.5.2 and the 188 open issues; added `.prproj`, 10-bit / 4:2:2 camera decode, launch crashes and missing PR CI, localization, delivery formats |

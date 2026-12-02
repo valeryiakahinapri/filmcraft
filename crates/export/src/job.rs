@@ -543,6 +543,12 @@ impl Exporter {
         }
         let mut tail = std::mem::take(&mut self.queued);
         tail.extend(self.venc.flush()?);
+        if filmcraft_media::pending::take() {
+            // an encoder that finishes asynchronously (the browser's, on the web) still has frames
+            // in flight: keep what arrived and retry on a later step, like a media read still loading
+            self.queued = tail;
+            return Ok(Step::Pending);
+        }
         self.write_video(tail)?;
         self.write_audio(mixed)?;
         if let (Some(at), Some(a)) = (self.at, self.aenc.as_mut()) {

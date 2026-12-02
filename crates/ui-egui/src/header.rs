@@ -83,8 +83,12 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
         x = spot.max.x + 12.0;
     }
     // Workflow stages (26 pt icon buttons; active = primary icon with a 2 pt underline, the
-    // language the text tabs used)
+    // language the text tabs used). The Import stage's entry is left out when its flag is off —
+    // an embedded app's users never construct a project inside it.
     for st in &STAGES {
+        if st.id == "import" && !app.ui.show_import_stage {
+            continue;
+        }
         let r = Rect::from_center_size(pos2(x + 13.0, rect.center().y), vec2(26.0, 26.0));
         let resp = ui.interact(r, egui::Id::unique(("header.stage", st.id)), Sense::click()).on_hover_text(crate::i18n::t(st.label));
         app.auto.add(&format!("header.stage.{}", st.id), r, st.label);
@@ -127,8 +131,8 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
         resp
     };
     if btn(ui, Icon::Fullscreen, "fullscreen", tl!("Full screen"), app).clicked() {
-        let fs = ui.ctx().input(|i| i.viewport().fullscreen.unwrap_or(false));
-        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Fullscreen(!fs));
+        let fs = !app.fullscreen(ui.ctx());
+        app.set_fullscreen(ui.ctx(), fs);
     }
     if btn(ui, Icon::Speaker, "volume", tl!("Volume"), app).clicked() {
         app.ui.status = tl!("Master volume: use the Audio Track Mixer").into();

@@ -435,3 +435,84 @@ fn max_threads_is_a_setting_of_the_json_interface() {
     assert_eq!(ExportSettings::default().max_threads, 0, "all cores unless asked");
     assert_eq!(serde_json::to_value(&s).unwrap()["maxThreads"], serde_json::json!(2));
 }
+
+/// An encoder that finishes asynchronously — the browser's WebCodecs encoder: it holds the last
+/// frame's packet back, and the first `flush` returns nothing while marking the media pending
+/// (the frames are still in flight). The export step must keep what it collected, wait, and
+/// finish with every packet — not complete short, not fail.
+#[test]
+fn a_flush_that_waits_retries_and_keeps_its_packets() {
+    use std::cell::Cell;
+    struct SlowFlush {
+        frames: Cell<u64>,
+        flushed: Cell<bool>,
+    }
+    impl VideoEncoder for SlowFlush {
+        fn sample_entry(&self) -> SampleEntry {
+            SampleEntry::avc(filmcraft_isobmff::AvcConfig::default(), 320, 240)
+        }
+        fn timescale(&self) -> u32 {
+            24
+        }
+        fn encode(&mut self, f: &EncoderFrame) -> Result<Vec<EncodedPacket>> {
+            let n = f.index;
+            // the last frame's packet is not ready when the frame is: it comes with the flush
+            if n >= 23 {
+                return Ok(Vec::new());
+            }
+            Ok(vec![EncodedPacket { data: vec![1, n as u8], key: true, duration: 1, composition_offset: 0 }])
+        }
+        fn flush(&mut self) -> Result<Vec<EncodedPacket>> {
+            if !self.flushed.replace(true) {
+                filmcraft_media::pending::mark();
+                return Ok(Vec::new());
+            }
+            Ok(vec![EncodedPacket { data: vec![1, 23], key: true, duration: 1, composition_offset: 0 }])
+        }
+    }
+    // only this test's export (its path says so): the registry is process-wide and other tests
+    // export H.264 in parallel
+    fn slow_flush_factory(format: Format, _: u32, _: u32, _: FrameRate, s: &ExportSettings) -> Option<Result<Box<dyn VideoEncoder>>> {
+        if format != Format::H264 || !s.path.contains("slow-flush") {
+            return None;
+        }
+        Some(Ok(Box::new(SlowFlush { frames: Cell::new(0), flushed: Cell::new(false) }) as Box<dyn VideoEncoder>))
+    }
+    register_encoder(slow_flush_factory);
+    let s = ExportSettings { format: Format::H264, path: tmp("slow-flush.mp4"), ..Default::default() };
+    let (p, seq, m) = project();
+    let prog = Progress::default();
+    let mut ex = Exporter::new(p, seq, &s, &prog).unwrap();
+    ex.set_batch(1);
+    ex.set_overlap(false);
+    let mut waited = 0;
+    let mut report = None;
+    for _ in 0..1000 {
+        match ex.step(&m, &prog).unwrap() {
+            Step::Pending => waited += 1,
+            Step::Done(r) => {
+                report = Some(r);
+                break;
+            }
+            _ => {}
+        }
+    }
+    let report = report.expect("the export finishes");
+    assert_eq!(report.frames, 24);
+    assert!(waited >= 1, "the waiting flush made the export wait ({waited} pending steps)");
+    // every packet is in the file: the 23 that arrived during the steps and the one the second
+    // flush delivered — the first flush's retry kept them instead of dropping them
+    struct Src(filmcraft_media::SharedReader);
+    impl filmcraft_isobmff::ByteSource for Src {
+        fn len(&self) -> u64 {
+            self.0.len()
+        }
+        fn read_at(&self, offset: u64, buf: &mut [u8]) -> std::io::Result<()> {
+            self.0.read_at(offset, buf)
+        }
+    }
+    let bytes: Arc<[u8]> = std::fs::read(&s.path).unwrap().into();
+    let mp4 = filmcraft_isobmff::open(Src(Arc::new(filmcraft_media::reader::MemReader(bytes)))).unwrap();
+    let video = mp4.track_of_kind(filmcraft_isobmff::TrackKind::Video).expect("a video track");
+    assert_eq!(mp4.tracks[video].samples.len(), 24, "the flushed packet was written after the wait");
+}

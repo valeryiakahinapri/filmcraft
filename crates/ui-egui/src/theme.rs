@@ -130,6 +130,11 @@ pub struct Tokens {
     pub field_bg: Color32,
     pub field_border: Color32,
     pub separator: Color32,
+    /// The dock-card outline (`dock_ui`'s rounded cards). It matches the gap the cards sit in —
+    /// the app background — so the rounded corners read as breathing room between panels; a
+    /// lighter grey there would outline the card instead and make the layout feel crammed.
+    /// Focused cards take the focus ring, and Accessible Colour Contrast lifts this on purpose.
+    pub card_border: Color32,
     pub row_alt: Color32,
     pub row_selected: Color32,
     /// Scrubby (hot-text) numeric value colour.
@@ -232,6 +237,8 @@ impl Tokens {
             field_bg: Color32::from_rgb(0x0e, 0x0e, 0x0e),
             field_border: Color32::from_rgb(0x30, 0x30, 0x30),
             separator: Color32::from_rgb(0x30, 0x30, 0x30),
+            // the app background: an outline as dark as the gap, not a lighter grey line on black
+            card_border: Color32::from_rgb(0, 0, 0),
             row_alt: Color32::from_rgb(0x21, 0x21, 0x21),
             row_selected: Color32::from_rgb(0x33, 0x33, 0x33),
             hot_text: Color32::from_rgb(0x40, 0x96, 0xf3),
@@ -313,6 +320,7 @@ impl Tokens {
                 tl_track_bg_alt: Color32::from_rgb(0x32, 0x32, 0x32),
                 tl_header_bg: Color32::from_rgb(0x32, 0x32, 0x32),
                 tl_ruler_bg: Color32::from_rgb(0x32, 0x32, 0x32),
+                card_border: Color32::from_rgb(20, 20, 20),
                 monitor_bg: Color32::from_rgb(0x32, 0x32, 0x32),
                 row_alt: Color32::from_rgb(50, 50, 50),
                 hover: Color32::from_rgb(64, 64, 64),
@@ -334,6 +342,7 @@ impl Tokens {
                 field_bg: Color32::from_rgb(250, 250, 250),
                 field_border: Color32::from_rgb(170, 170, 170),
                 separator: Color32::from_rgb(200, 200, 200),
+                card_border: Color32::from_rgb(200, 200, 200),
                 row_alt: Color32::from_rgb(224, 224, 224),
                 row_selected: Color32::from_rgb(170, 200, 240),
                 pill_active_bg: Color32::from_rgb(196, 196, 196),
@@ -429,6 +438,7 @@ impl Tokens {
                 self.tab_text = self.tab_text_active;
                 self.field_border = Color32::from_rgb(0x6a, 0x6a, 0x6a);
                 self.separator = Color32::from_rgb(0x50, 0x50, 0x50);
+                self.card_border = Color32::from_rgb(0x50, 0x50, 0x50);
             }
         }
         self
@@ -627,6 +637,23 @@ mod tests {
             assert_eq!(style.visuals.menu_corner_radius, egui::CornerRadius::same(t.radius as u8));
             assert_eq!(style.visuals.widgets.inactive.corner_radius, egui::CornerRadius::same(t.radius_sm as u8));
         }
+    }
+
+    /// The dock cards' outline is the gap's own colour, so a rounded card reads as breathing room
+    /// between panels instead of a lighter grey line boxing it in: in the dark themes the border
+    /// is the app background, and in Light it stays the separator tone that look already had.
+    /// Accessible Colour Contrast lifts it on purpose (visible delineation is the point there).
+    #[test]
+    fn card_borders_match_the_gap_in_every_theme() {
+        for kind in [ThemeKind::Dark, ThemeKind::Medium] {
+            let t = Tokens::for_kind(kind);
+            assert_eq!(t.card_border, t.app_bg, "{kind:?}'s card outline is the gap colour");
+            assert_eq!(t.separator, Color32::from_rgb(0x30, 0x30, 0x30), "{kind:?}'s in-panel separators keep their line");
+        }
+        let light = Tokens::for_kind(ThemeKind::Light);
+        assert_eq!(light.card_border, light.separator, "Light keeps the border tone that already matched the gap");
+        let accessible = Tokens::for_kind(ThemeKind::Dark).with_appearance(None, true);
+        assert_eq!(accessible.card_border, Color32::from_rgb(0x50, 0x50, 0x50), "accessible contrast keeps a visible card edge");
     }
 
     #[test]

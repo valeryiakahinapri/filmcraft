@@ -56,6 +56,26 @@ impl FilmcraftApp {
         Ok(())
     }
 
+    /// Turn whole-window fullscreen on or off: through the host hook when the host owns
+    /// fullscreen (the browser's Fullscreen API — eframe's web backend drops the viewport
+    /// command), else the viewport command the desktop backends implement.
+    pub fn set_fullscreen(&mut self, ctx: &egui::Context, on: bool) {
+        if let Some(set) = self.hooks.set_fullscreen.as_mut() {
+            set(on);
+        } else {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(on));
+        }
+    }
+
+    /// Whether the window is fullscreen: the host's own answer when it owns fullscreen, else the
+    /// viewport's report.
+    pub fn fullscreen(&self, ctx: &egui::Context) -> bool {
+        if let Some(is) = self.hooks.fullscreen.as_ref() {
+            return is();
+        }
+        ctx.input(|i| i.viewport().fullscreen.unwrap_or(false))
+    }
+
     pub fn set_workspace(&mut self, name: &str) {
         self.ui.workspace = name.to_string();
         self.ui.dock = dock::saved_docking(&self.workspaces, name);

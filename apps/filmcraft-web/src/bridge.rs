@@ -75,6 +75,11 @@ impl FilmCraftBridge {
         if id == 0 {
             return Err(js_error("bridge instance limit reached"));
         }
+        // The headless session gets the browser's H.264 encoder when start-up verified one — the
+        // same symmetry as the CLI, which registers the OS encoders (VideoToolbox / NVENC) for its
+        // headless sessions. Under Node (the js-bridge oracle) nothing was probed, so this is a
+        // no-op and exports use the software encoder, exactly as before.
+        crate::webcodecs_encode::install();
         Ok(Self {
             session: RefCell::new(Session::new(Arc::new(BridgeServices { prefix: format!("/bridge/{id}/") }))),
             prefix: format!("/bridge/{id}"),

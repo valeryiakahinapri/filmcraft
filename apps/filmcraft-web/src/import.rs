@@ -217,6 +217,19 @@ pub async fn open_project_bytes(path: String, bytes: Vec<u8>) -> Result<Value, S
     on_ui(move |w, _| w.app.session.execute("file.open", json!({ "path": path })).map_err(|e| e.to_string())).await
 }
 
+/// Import a path that was already registered in the file table (a streamed cloud source, whose
+/// bytes arrive over HTTP as asked for): the container index prefetched, then `file.import`.
+/// Nothing is copied to OPFS — the entry is not a Blob the app holds — and the automatic 480p
+/// proxy is skipped too: the flow that streams is the cloud workspace, which attaches its own.
+pub async fn import_registered(path: String, size: u64) -> Value {
+    let bin = on_ui(|w, _| w.app.import_bin().0).await;
+    prewarm(&path, size).await;
+    match import_path(path.clone(), bin).await {
+        Ok(v) => json!({"items": v.get("items").cloned().unwrap_or_default(), "errors": v.get("errors").cloned().unwrap_or_default(), "paths": [path]}),
+        Err(e) => json!({"items": [], "errors": [e], "paths": [path]}),
+    }
+}
+
 /// Import a file handed over by a host (`filmcraft:open`): registered like a dropped file (a
 /// `Blob` under `/files`, never copied whole), the container index prefetched, then
 /// `file.import`. Media from the host is not kept for crash recovery: host sessions don't

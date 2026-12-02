@@ -173,6 +173,8 @@ pub fn install() -> Result<(), JsValue> {
         Closure::<dyn Fn() -> JsValue>::new(|| {
             let mut v = crate::info();
             v["webcodecsStats"] = crate::webcodecs::stats();
+            v["webcodecsEncodeStats"] = crate::webcodecs_encode::stats();
+            v["storage"] = crate::storage::info();
             v["fetchesInFlight"] = json!(crate::fs::inflight());
             to_js(&v)
         })
@@ -232,7 +234,111 @@ pub fn install() -> Result<(), JsValue> {
         })
         .into_js_value(),
     )?;
+    // The preview player (`?player`): `filmcraft.player` loads one project — its file or URL, and
+    // the media it references, named as the project's paths expect — and drives the transport.
+    // Everything here is the same control channel an editor page uses; the player surface just
+    // shows the Program monitor and its transport.
+    let player = js_sys::Object::new();
+    set_fn(
+        &player,
+        "load",
+        Closure::<dyn Fn(JsValue, JsValue) -> js_sys::Promise>::new(|src: JsValue, opts: JsValue| {
+            future_to_promise(caught(async move {
+                // the media list is a JS value (Files and/or URLs), so keep it on that side
+                let media = js_sys::Reflect::get(&opts, &"media".into()).unwrap_or(JsValue::UNDEFINED);
+                let has_media = !media.is_null() && !media.is_undefined();
+                let opts = from_js(&opts);
+                let mut out = serde_json::Map::new();
+                // the media first: the project's sources resolve as it opens
+                if has_media {
+                    let files = player_media(&media).await?;
+                    out.insert("imported".into(), crate::import::import_files(files).await);
+                }
+                let file = match src.as_string() {
+                    Some(url) => fetch_file(&url, None).await?,
+                    None => files_of(&src).into_iter().next().ok_or("need a File or URL")?,
+                };
+                let opened = crate::import::open_project_file(file).await.map_err(|e| JsValue::from(js_sys::Error::new(&e)))?;
+                out.insert("opened".into(), opened);
+                if opts.get("autoplay").and_then(Value::as_bool) == Some(true) {
+                    let reply = send("ui.playback", json!({"action": "play"})).await;
+                    out.insert("playback".into(), reply);
+                }
+                Ok(to_js(&Value::Object(out)))
+            }))
+        })
+        .into_js_value(),
+    )?;
+    set_fn(
+        &player,
+        "play",
+        Closure::<dyn Fn() -> js_sys::Promise>::new(|| future_to_promise(async move { control_result(send("ui.playback", json!({"action": "play"})).await) }))
+            .into_js_value(),
+    )?;
+    set_fn(
+        &player,
+        "pause",
+        Closure::<dyn Fn() -> js_sys::Promise>::new(|| future_to_promise(async move { control_result(send("ui.playback", json!({"action": "stop"})).await) }))
+            .into_js_value(),
+    )?;
+    set_fn(
+        &player,
+        "toggle",
+        Closure::<dyn Fn() -> js_sys::Promise>::new(|| {
+            future_to_promise(async move { control_result(send("ui.playback", json!({"action": "toggle"})).await) })
+        })
+        .into_js_value(),
+    )?;
+    set_fn(
+        &player,
+        "seek",
+        Closure::<dyn Fn(JsValue) -> js_sys::Promise>::new(|v: JsValue| {
+            future_to_promise(async move {
+                let params = from_js(&v);
+                let params = if params.get("seconds").is_some() || params.get("frame").is_some() || params.get("timecode").is_some() {
+                    params
+                } else {
+                    json!({"seconds": v.as_f64().unwrap_or(0.0)})
+                };
+                control_result(send("engine.execute", json!({"command": "playhead.set", "params": params})).await)
+            })
+        })
+        .into_js_value(),
+    )?;
+    set_fn(
+        &player,
+        "state",
+        Closure::<dyn Fn() -> js_sys::Promise>::new(|| future_to_promise(async move { control_result(send("ui.inspect", json!({})).await) })).into_js_value(),
+    )?;
+    let _ = js_sys::Reflect::set(&obj, &"player".into(), &player.into());
+    // Local storage: quota, usage, what eviction dropped, and the manual escape hatch.
+    let storage = js_sys::Object::new();
+    set_fn(
+        &storage,
+        "info",
+        Closure::<dyn Fn() -> js_sys::Promise>::new(|| future_to_promise(async move { Ok(to_js(&crate::storage::snapshot().await)) })).into_js_value(),
+    )?;
+    set_fn(
+        &storage,
+        "evict",
+        Closure::<dyn Fn() -> js_sys::Promise>::new(|| future_to_promise(async move { Ok(to_js(&crate::storage::evict_cached().await)) })).into_js_value(),
+    )?;
+    let _ = js_sys::Reflect::set(&obj, &"storage".into(), &storage.into());
     Ok(())
+}
+
+/// The `player.load` media list: one or an array of `File`s and/or URLs, resolved to the `File`s
+/// the import takes.
+async fn player_media(v: &JsValue) -> Result<Vec<web_sys::File>, JsValue> {
+    let items: Vec<JsValue> = if js_sys::Array::is_array(v) { js_sys::Array::from(v).iter().collect() } else { vec![v.clone()] };
+    let mut out = Vec::new();
+    for it in items {
+        match it.as_string() {
+            Some(url) => out.push(fetch_file(&url, None).await?),
+            None => out.append(&mut files_of(&it)),
+        }
+    }
+    Ok(out)
 }
 
 /// `f`, rejecting with an [`as_error`] `Error`.

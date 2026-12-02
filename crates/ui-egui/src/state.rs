@@ -488,6 +488,12 @@ pub struct UiState {
     /// FilmCraft can hide it.
     #[serde(default = "shown")]
     pub show_header: bool,
+    /// The Import stage's entry in the header. The Import screen itself stays reachable through
+    /// `ui.set {mode:"import"}` and its code is untouched; an app that embeds FilmCraft — the web
+    /// build, whose project its host hands it — hides the entry point so nobody starts
+    /// constructing a project inside it.
+    #[serde(default = "shown")]
+    pub show_import_stage: bool,
     /// The status bar (hints, messages, job progress). An app that embeds FilmCraft can hide it.
     #[serde(default = "shown")]
     pub show_status_bar: bool,
@@ -498,6 +504,12 @@ pub struct UiState {
     /// `view.fullScreenProgram` turns it on, so it is not part of the saved state.
     #[serde(skip)]
     pub fullscreen_program: bool,
+    /// Player mode: the app is a preview player for one project — the Program monitor and its
+    /// transport fill the window, no editor chrome, no dialogs, nothing to edit with. The host
+    /// (the web wrapper) hands it the project and drives it over the control channel; turned on
+    /// by `?player`, so it is not part of the saved state.
+    #[serde(skip)]
+    pub player_mode: bool,
     /// The window was already fullscreen before cinema mode started.
     #[serde(skip)]
     pub cinema_was_fullscreen: bool,
@@ -1002,7 +1014,7 @@ pub struct GfxEdit {
     pub fingerprint: u64,
 }
 
-fn shown() -> bool {
+pub fn shown() -> bool {
     true
 }
 
@@ -1040,6 +1052,7 @@ impl Default for UiState {
             effect_controls_split: 0.0,
             show_menu_bar: true,
             show_header: true,
+            show_import_stage: true,
             show_status_bar: true,
             dark: true,
             show_scopes: false,
@@ -1090,6 +1103,7 @@ impl Default for UiState {
             project_panel: Default::default(),
             media_browser: Default::default(),
             fullscreen_program: false,
+            player_mode: false,
             cinema_was_fullscreen: false,
             cinema_prev_focus: None,
         }

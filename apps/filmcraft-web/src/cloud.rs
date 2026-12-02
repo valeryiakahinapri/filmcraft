@@ -176,14 +176,45 @@ async fn import_asset(id: &str, options: &JsValue) -> Result<JsValue, JsValue> {
     validate_id(id)?;
     let options = js_to_json(options)?;
     let use_proxy = options.get("useProxy").and_then(Value::as_bool).unwrap_or(true);
+    // How the full-resolution source is brought in:
+    // - "prefetch" (the default): download it whole and keep it (OPFS copy, reusable, offline);
+    // - "stream": serve it from the chunk cache over HTTP byte ranges — no full download, nothing
+    //   kept (the right mode when the quota cannot hold the sources);
+    // - "auto" (the default default): prefetch while the quota plainly has room for the source,
+    //   stream when it does not.
+    let mode = options.get("mode").and_then(Value::as_str).unwrap_or("auto").to_string();
     let assets = list_assets().await?;
     let asset = assets.into_iter().find(|asset| asset.id == id).ok_or_else(|| js_error("cloud asset not found"))?;
     // the import must not also queue the browser's own 480p proxy (import.rs) when the cloud
     // proxy is about to be attached: the last attach would win
     let cloud_proxy = use_proxy && asset.proxy.as_ref().is_some_and(|proxy| cloud_rules::proxy_is_current(proxy.source_etag.as_deref(), &asset.source.etag));
     let source_url = format!("{}{ASSETS_PATH}/{}/source", base_url(), asset.id);
-    let source = file_from_response(fetch(&source_url, &web_sys::RequestInit::new()).await?, &asset.source.etag, &asset.source.name).await?;
-    let imported = crate::import::import_files_with(vec![source], !cloud_proxy).await;
+    let want_prefetch = match mode.as_str() {
+        "stream" => false,
+        "prefetch" => true,
+        _ => {
+            let (usage, quota) = crate::storage::refresh_estimate().await;
+            quota.saturating_sub(usage) > asset.source.size.saturating_mul(3) / 2
+        }
+    };
+    // Streaming needs the server to answer byte ranges; a source that cannot stream downloads.
+    let mut streamed = false;
+    let imported = if want_prefetch {
+        let source = file_from_response(fetch(&source_url, &web_sys::RequestInit::new()).await?, &asset.source.etag, &asset.source.name).await?;
+        crate::import::import_files_with(vec![source], !cloud_proxy).await
+    } else {
+        match crate::fs::register_url(&asset.source.name, &source_url).await {
+            Ok(path) => {
+                streamed = true;
+                crate::import::import_registered(path, asset.source.size).await
+            }
+            Err(why) => {
+                log::info!("cloud source {id} streams nowhere ({why}); downloading it instead");
+                let source = file_from_response(fetch(&source_url, &web_sys::RequestInit::new()).await?, &asset.source.etag, &asset.source.name).await?;
+                crate::import::import_files_with(vec![source], !cloud_proxy).await
+            }
+        }
+    };
     if imported.get("errors").and_then(Value::as_array).is_some_and(|errors| !errors.is_empty()) {
         let message = imported["errors"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join("; ");
         return Err(js_error(&format!("cloud source import failed: {message}")));
@@ -216,7 +247,7 @@ async fn import_asset(id: &str, options: &JsValue) -> Result<JsValue, JsValue> {
             .map_err(|error| js_error(&format!("proxy attached, but enabling proxies failed: {error}")))?;
         proxy_attached = true;
     }
-    json_to_js(&json!({"assetId": id, "item": item, "sourcePath": source_path, "proxyAttached": proxy_attached, "proxyPath": proxy_path}))
+    json_to_js(&json!({"assetId": id, "item": item, "sourcePath": source_path, "streamed": streamed, "proxyAttached": proxy_attached, "proxyPath": proxy_path}))
 }
 
 async fn cache_proxy(id: &str) -> Result<(Asset, web_sys::File, bool), JsValue> {

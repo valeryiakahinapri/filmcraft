@@ -56,11 +56,78 @@ async fn file_handle(rel: &str, create: bool) -> Result<FileSystemFileHandle, Js
 }
 
 async fn write_now(rel: &str, data: &[u8]) -> Result<(), JsValue> {
+    let r = write_once(rel, data).await;
+    if is_quota_error(&r) {
+        // Out of browser storage: drop the oldest cached media and proxies (never `recovery/`,
+        // the unsaved work), then try the write again before giving up on it.
+        let freed = make_room(u64::try_from(data.len()).unwrap_or(0)).await;
+        if freed.0 > 0 || freed.1 > 0 {
+            log::info!("OPFS quota: evicted {} cached file(s) ({:.1} MiB) for {rel}", freed.0, freed.1 as f64 / (1024.0 * 1024.0));
+        }
+        return write_once(rel, data).await;
+    }
+    r
+}
+
+async fn write_once(rel: &str, data: &[u8]) -> Result<(), JsValue> {
     let fh = file_handle(rel, true).await?;
     let w: web_sys::FileSystemWritableFileStream = JsFuture::from(fh.create_writable()).await?.dyn_into()?;
     JsFuture::from(w.write_with_u8_array(data)?).await?;
     JsFuture::from(w.close()).await?;
     Ok(())
+}
+
+/// Whether an OPFS error is the browser saying the storage quota is exhausted.
+fn is_quota_error(r: &Result<(), JsValue>) -> bool {
+    let Err(e) = r else { return false };
+    let name = js_sys::Reflect::get(e, &"name".into()).ok().and_then(|v| v.as_string()).unwrap_or_default();
+    let msg = js_sys::Reflect::get(e, &"message".into()).ok().and_then(|v| v.as_string()).unwrap_or_default();
+    name == "QuotaExceededError" || msg.to_ascii_lowercase().contains("quota")
+}
+
+/// Cached content that may be dropped when the quota is exhausted, with how stale it is:
+/// imported-media copies and cloud proxies (both re-obtainable), never `recovery/`.
+async fn evictable() -> Vec<(f64, u64, String)> {
+    // (last modified, size, rel path) — oldest first
+    let mut out = Vec::new();
+    for dir in ["media", "cloud-proxies"] {
+        for (name, f) in files_in(dir).await {
+            out.push((f.last_modified(), f.size() as u64, format!("{dir}/{name}")));
+        }
+    }
+    out.sort_by(|a, b| a.0.total_cmp(&b.0));
+    out
+}
+
+/// Free at least `needed` bytes by removing the oldest cached media and proxies. Files touched
+/// this session are the freshest, so oldest-first keeps the project in use alive. Returns
+/// (files removed, bytes removed).
+pub async fn make_room(needed: u64) -> (u32, u64) {
+    let mut removed = 0u32;
+    let mut freed = 0u64;
+    for (_, size, rel) in evictable().await {
+        if freed >= needed {
+            break;
+        }
+        remove(&rel).await;
+        EVICTED.with(|e| {
+            e.0.set(e.0.get().saturating_add(1));
+            e.1.set(e.1.get().saturating_add(size));
+        });
+        removed += 1;
+        freed = freed.saturating_add(size);
+    }
+    (removed, freed)
+}
+
+thread_local! {
+    /// (files, bytes) evicted to stay inside the browser's quota.
+    static EVICTED: (std::cell::Cell<u32>, std::cell::Cell<u64>) = const { (std::cell::Cell::new(0), std::cell::Cell::new(0)) };
+}
+
+/// What eviction has thrown out so far (this session).
+pub fn evicted() -> (u32, u64) {
+    EVICTED.with(|e| (e.0.get(), e.1.get()))
 }
 
 /// Queue a write of `data` to `rel` (relative to the OPFS root).
@@ -121,8 +188,21 @@ pub async fn remove(rel: &str) {
     }
 }
 
-/// Copy a Blob into OPFS (streamed by the browser, never through wasm memory).
+/// Copy a Blob into OPFS (streamed by the browser, never through wasm memory). On a quota error
+/// the oldest cached media and proxies are evicted and the copy retried once.
 pub async fn store_blob(rel: &str, blob: &web_sys::Blob) -> Result<(), JsValue> {
+    let r = store_blob_once(rel, blob).await;
+    if is_quota_error(&r) {
+        let freed = make_room(blob.size() as u64).await;
+        if freed.0 > 0 || freed.1 > 0 {
+            log::info!("OPFS quota: evicted {} cached file(s) ({:.1} MiB) for {rel}", freed.0, freed.1 as f64 / (1024.0 * 1024.0));
+        }
+        return store_blob_once(rel, blob).await;
+    }
+    r
+}
+
+async fn store_blob_once(rel: &str, blob: &web_sys::Blob) -> Result<(), JsValue> {
     let fh = file_handle(rel, true).await?;
     let w: web_sys::FileSystemWritableFileStream = JsFuture::from(fh.create_writable()).await?.dyn_into()?;
     JsFuture::from(w.write_with_blob(blob)?).await?;

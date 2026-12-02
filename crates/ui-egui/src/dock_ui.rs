@@ -867,8 +867,8 @@ fn paint_rounded_cards(ctx: &egui::Context, bodies: &[BodyAt], t: &Tokens, focus
             }
         }
         // One outline for the card: the focus ring where craft-ui's own accent already points,
-        // the separator colour everywhere else.
-        let stroke = Stroke::new(1.0, if *panel == focused { t.focus } else { t.separator });
+        // the card border (the gap's own colour) everywhere else.
+        let stroke = Stroke::new(1.0, if *panel == focused { t.focus } else { t.card_border });
         painter.add(egui::Shape::closed_line(rounded_outline(card, radius), stroke));
     }
 }

@@ -84,8 +84,10 @@ mixing and encoding are cooperative on the UI thread, and `rayon` runs inline.
 `filmcraft.info()` reports `crossOriginIsolated` so a threaded build can choose at start-up.
 The H.264 encoder's native Rayon pool is enabled only on native targets; WASM H.264 export runs
 inline instead of trying to create an unsupported one-thread pool.
-Commands that need a thread on the desktop (render previews, proxies, Project Manager, mask
-tracking) report an error on the web for now.
+Commands that need a worker thread on the desktop (render previews, proxies, Project Manager,
+mask tracking, scene detect) run synchronously on the UI thread on the web instead: same output,
+no parallelism. Exports and proxy jobs are *stepped* — one frame per `pump_jobs` between UI
+frames — so the page stays responsive while they run.
 
 ### Media reads
 
@@ -114,6 +116,22 @@ to the decoder and returns "pending"; the decoder's output callback converts the
 RGBA (drawn on an `OffscreenCanvas`) into a per-source frame cache, and the retried request finds
 it. Codec support is probed at start-up with `VideoDecoder.isConfigSupported`; any decoder error
 switches that source to our decoder.
+
+### Encoding
+
+H.264 exports can use the browser's encoder — hardware when the platform has one — through
+WebCodecs `VideoEncoder` (`webcodecs_encode`), exactly like the hardware-encoder opt-in on the
+desktop: the export's **Hardware encoding** setting must be `Auto`. Support is probed at start-up
+per profile and frame size (`filmcraft.info().webcodecsEncode`); the encoder takes single-pass,
+8-bit SDR MP4/MOV exports and declines everything else (two-pass, High 10, HDR, MXF) with the
+report saying why, so the built-in software encoder runs those. WebCodecs encodes asynchronously,
+so the encoder returns the packets of earlier frames as the export steps proceed (the software
+encoder works the same way with B-frame reordering), and its `avcC` — from the first output chunk's
+description — configures the MP4 track. A stalled or failed browser encoder fails the export with
+a clear message instead of writing a broken file; retry with hardware encoding off for the
+software encoder. HEVC and AV1 export do not exist on the web (no software encoder anywhere,
+no registered browser encoder) — see [`web-parity.md`](web-parity.md) for the cloud-backend
+strategy for those.
 
 ### Audio
 
@@ -221,7 +239,9 @@ with the method's `result`, errors reject.
 | `filmcraft.openProject(fileOrUrl)` | open a `.fcproj` |
 | `filmcraft.files()` | the virtual files: `{path, size, kind}` |
 | `filmcraft.readFile(path)` | a file's bytes (`Uint8Array`), e.g. an export |
-| `filmcraft.info()` | backend, compositor, isolation, OPFS, WebCodecs support and counters, start-up time |
+| `filmcraft.info()` | backend, compositor, isolation, OPFS, WebCodecs support and counters, storage, start-up time |
+| `filmcraft.player.*` | `load(project, {media, autoplay})`, `play`, `pause`, `toggle`, `seek`, `state` — the preview player API (see below) |
+| `filmcraft.storage.info()` / `.evict()` | OPFS quota/usage/eviction, and the manual "drop cached media" escape hatch |
 
 `window.filmcraftLoad` holds `{wasmMs, readyMs}` (module fetch+compile, and until the app runs).
 
@@ -304,7 +324,59 @@ await init();
 const bridge = new FilmCraftBridge();
 ```
 
-### Optional cloud workspace PoC
+### The preview player (`?player`)
+
+A page can run FilmCraft as a **playback-only preview player** for one project — like playing an
+mp4, without baking or exporting anything, and without any editing surface: append `?player` to
+the page URL. It is the same wasm module (no second download), booted into a different mode: the
+Program monitor and its transport (scrub ruler, play/step/loop buttons, timecodes) fill the
+window on black; there is no header, dock, dialogs or status bar, the demo project and recovery
+snapshots do not load (the host's project *is* the session), auto-save does not run, and a double
+click on the picture toggles browser fullscreen.
+
+The host specifies everything — the exact project data and the media it references, named as the
+project's paths expect:
+
+```js
+await filmcraft.player.load(projectUrlOrFile, {
+  media: [sourceUrlOrFile, ...], // imported before the project opens
+  autoplay: true,
+});
+await filmcraft.player.play();
+await filmcraft.player.seek({seconds: 12.5});
+const {playback, playhead, fps} = await filmcraft.player.state();
+```
+
+`load` resolves with what was imported and opened; `play` / `pause` / `toggle` / `seek` /
+`state` are the same control-channel calls any page can make (`ui.playback`, `playhead.set`,
+`ui.inspect`). Media cached in OPFS by an earlier visit plays without downloading again. Host
+mode (`?host=parent&player`) combines with this: the host opens the document itself.
+
+The Import stage's header entry is hidden in the web build generally (the host hands the app its
+project, so project construction is not an entry point here); `ui.set {showImportStage: true}`
+brings it back.
+
+## Local storage
+
+The app keeps auto-save snapshots, imported-media copies (up to 4 GiB each) and cloud proxies in
+OPFS, and treats the browser's quota as a fact it must survive:
+
+- `navigator.storage.persist()` is requested at start-up, so the data is not evicted wholesale
+  under pressure and FilmCraft does the evicting itself.
+- `navigator.storage.estimate()` is read at start-up and on demand: `filmcraft.storage.info()`
+  (and `filmcraft.info().storage`) report usage, quota and what eviction has dropped; a quota
+  more than 90% full warns the user once — older cached media will be removed to keep going.
+- A write that hits `QuotaExceededError` evicts the oldest cached media and proxies (never the
+  unsaved-work `recovery/` directory; files touched this session are the freshest, so the
+  project in use survives) and retries once. A copy that still fails logs and skips — the app
+  keeps running.
+- `filmcraft.storage.evict()` drops every cached media and proxy copy on demand.
+
+Cloud-backed sources pick their strategy accordingly (see the cloud section): proxies always
+prefetch into the cache, full-resolution sources prefetch while the quota plainly has room and
+**stream over HTTP `Range`** when it does not.
+
+## Optional cloud workspace PoC
 
 The local Rust service is a development proof of concept, not a production SaaS backend. It binds
 only to loopback, has no authentication or encryption, and stores uploaded originals and proxies in
@@ -324,7 +396,7 @@ In the browser, `filmcraft.cloudWorkspace` provides:
 | `list()` | list assets and their current source/proxy content-hash versions |
 | `upload(file, options?)` | upload a source `File`, or a proxy with `{id, kind: "proxy", sourceEtag}` |
 | `cacheProxy(id)` | download the current proxy into OPFS, keyed by source and proxy versions |
-| `importAsset(id, options?)` | download/import the original into the visible editor; cache, attach and enable its current proxy when available |
+| `importAsset(id, options?)` | bring the original into the visible editor (see the modes below); cache, attach and enable its current proxy when available |
 
 Example:
 
@@ -341,11 +413,20 @@ const imported = await filmcraft.cloudWorkspace.importAsset(source.id);
 The backend computes SHA-256 ETags while streaming uploads, supports byte-range reads, and rejects a
 proxy upload if its `sourceEtag` does not match the current source. Replacing a source invalidates
 its proxy. The browser cache filename contains both current versions; on the next cache/import call,
-an outdated proxy is removed and fetched again. OPFS is subject to browser quota and eviction.
-The original is fetched as a browser `Blob` and FilmCraft reads it in chunks; the optional proxy is
-cached locally for playback. This PoC does not transcode proxies: upload a proxy created elsewhere
-or by a native FilmCraft workflow. The production replacement will need authenticated access,
-tenant/workspace isolation, quotas, HTTPS, and object storage.
+an outdated proxy is removed and fetched again.
+
+`importAsset` picks how the full-resolution source comes in (`{mode: "auto"}` by default):
+
+- **"prefetch"** — download it whole and keep it (an OPFS copy, reusable next visit, offline);
+- **"stream"** — register the URL in the file table and serve every read from the chunk cache
+  over HTTP `Range` requests: nothing is downloaded whole, nothing is kept;
+- **"auto"** — prefetch while the quota plainly has room for the source, stream when it does not.
+  A server that does not answer `206` falls back to the download, and the reply says which path
+  was taken (`streamed`).
+
+The optional proxy is always cached locally for playback. This PoC does not transcode proxies:
+upload a proxy created elsewhere or by a native FilmCraft workflow. The production replacement
+will need authenticated access, tenant/workspace isolation, quotas, HTTPS, and object storage.
 
 ## Browser test
 

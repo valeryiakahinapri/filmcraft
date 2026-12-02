@@ -25,13 +25,16 @@ pub mod cloud;
 mod cloud_rules;
 pub mod download_pacing;
 pub mod fs;
+pub mod fullscreen;
 pub mod host;
 pub mod hostmode;
 pub mod import;
 pub mod opfs;
 pub mod recovery;
 pub mod recovery_policy;
+pub mod storage;
 pub mod webcodecs;
+pub mod webcodecs_encode;
 
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -126,7 +129,11 @@ impl eframe::App for WebApp {
         if let Some(a) = &self.audio {
             a.pump();
         }
-        self.autosave.tick(&self.app.session, ctx);
+        // Player mode never edits: no snapshot to keep, and no OPFS writes a player visit does
+        // not need (its project comes from the host every time).
+        if !self.app.ui.player_mode {
+            self.autosave.tick(&self.app.session, ctx);
+        }
         self.app.finish_ime_reset_logic(ctx);
         filmcraft_ui_egui::framework::close_path(ctx, &mut self.app);
     }
@@ -147,6 +154,7 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
     let t0 = web_time::Instant::now();
     let doc = web_sys::window().and_then(|w| w.document()).ok_or("no document")?;
     let canvas: web_sys::HtmlCanvasElement = doc.get_element_by_id(&canvas_id).ok_or("no canvas")?.dyn_into()?;
+    fullscreen::set_canvas(canvas.clone());
 
     // Host modes (`craft-web-host`): `?host=parent`, a same-origin page framing FilmCraft in an
     // `<iframe>`, opens files in it and stores what it saves (`host`); unframed there is no parent,
@@ -166,14 +174,26 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
     set_info("opfs", json!(opfs::available()));
 
     // Media kept in OPFS by earlier sessions come back under their paths (recovery).
+    // Player mode (`?player`): this visit is a preview player for one project the host will
+    // hand it — no demo project, no recovery snapshot (the host's project *is* the session).
+    // Cached media still comes back: a project whose files an earlier visit left in OPFS plays
+    // without downloading them again.
+    let player_mode = query_flag("player");
     let restored = if !in_host_mode && opfs::available() && !query_flag("fresh") { recovery::restore_media().await } else { 0 };
-    let recovered = if in_host_mode || query_flag("fresh") || query_flag("norecover") { None } else { recovery::load_snapshot().await };
+    let recovered = if in_host_mode || player_mode || query_flag("fresh") || query_flag("norecover") { None } else { recovery::load_snapshot().await };
     webcodecs::probe().await;
+    webcodecs_encode::probe().await;
+    // Local storage: ask the browser to persist OPFS, take a quota reading, warn when it is
+    // nearly full. Runs before the runner, so the warning rides the posted-action queue.
+    storage::init(|msg| {
+        crate::post(move |app, _| app.app.status(msg));
+    })
+    .await;
 
     api::install()?;
     import::install_drop_handlers()?;
 
-    let demo = !in_host_mode && !query_flag("empty");
+    let demo = !in_host_mode && !player_mode && !query_flag("empty");
     let web_options = eframe::WebOptions::default();
     let runner = eframe::WebRunner::new();
     let host_for_app = host.clone();
@@ -201,6 +221,7 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
                     }
                 }
                 webcodecs::install();
+                webcodecs_encode::install();
                 let mut session = Session::new(Arc::new(fs::WebServices));
                 // This build's web defaults (Preferences ▸ Media can turn either off for the
                 // session): imported movies get an automatic 480p proxy, and scrub previews run
@@ -224,6 +245,13 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
                 }
                 let mut app = FilmcraftApp::new(session);
                 import::install_hooks(&mut app);
+                fullscreen::install_hooks(&mut app);
+                // Player mode: the monitor and its transport fill the window; no editor chrome.
+                app.ui.player_mode = player_mode;
+                // The web build is embedded: its host hands it the project to open, so the Import
+                // stage — media browsing, recent projects, demo footage — is not an entry point
+                // here (`ui.set {showImportStage:true}` brings it back for standalone use).
+                app.ui.show_import_stage = false;
                 // Settings ▸ General ▸ Interface Language ▸ System Language (#218): the browser's languages.
                 app.hooks.system_languages =
                     Some(Box::new(|| web_sys::window().map(|w| w.navigator().languages().iter().filter_map(|v| v.as_string()).collect()).unwrap_or_default()));

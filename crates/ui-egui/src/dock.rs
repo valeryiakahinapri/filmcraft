@@ -245,6 +245,10 @@ pub struct LayoutPresetUi {
     /// Accepted and ignored: the menus live in the header's hamburger, not a strip under it.
     pub show_menu_bar: bool,
     pub show_header: bool,
+    /// The Import stage's header entry; an embedding app (the web) keeps it hidden across
+    /// saved layouts.
+    #[serde(default = "crate::state::shown")]
+    pub show_import_stage: bool,
     pub show_status_bar: bool,
     pub mixer_fx_open: bool,
 }
@@ -325,6 +329,7 @@ impl LayoutPreset {
                 show_scopes: ui.show_scopes,
                 show_menu_bar: ui.show_menu_bar,
                 show_header: ui.show_header,
+                show_import_stage: ui.show_import_stage,
                 show_status_bar: ui.show_status_bar,
                 mixer_fx_open: ui.mixer_fx_open,
             },
