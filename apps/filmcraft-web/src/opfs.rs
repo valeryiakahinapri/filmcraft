@@ -86,11 +86,12 @@ fn is_quota_error(r: &Result<(), JsValue>) -> bool {
 }
 
 /// Cached content that may be dropped when the quota is exhausted, with how stale it is:
-/// imported-media copies and cloud proxies (both re-obtainable), never `recovery/`.
+/// imported-media copies, the browser's own generated proxies and cloud proxies (all
+/// re-obtainable), never `recovery/`.
 async fn evictable() -> Vec<(f64, u64, String)> {
     // (last modified, size, rel path) — oldest first
     let mut out = Vec::new();
-    for dir in ["media", "cloud-proxies"] {
+    for dir in ["media", "proxies", "cloud-proxies"] {
         for (name, f) in files_in(dir).await {
             out.push((f.last_modified(), f.size() as u64, format!("{dir}/{name}")));
         }
@@ -105,6 +106,9 @@ async fn evictable() -> Vec<(f64, u64, String)> {
 pub async fn make_room(needed: u64) -> (u32, u64) {
     let mut removed = 0u32;
     let mut freed = 0u64;
+    // A little past the write's own size: the browser's quota accounting lags the files, and the
+    // next write should not hit the same wall and evict again right away.
+    let needed = needed.saturating_add(4 << 20);
     for (_, size, rel) in evictable().await {
         if freed >= needed {
             break;

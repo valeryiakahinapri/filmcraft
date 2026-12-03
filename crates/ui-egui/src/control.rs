@@ -615,6 +615,17 @@ pub fn handle(app: &mut FilmcraftApp, ctx: &egui::Context, req: &ControlRequest)
         },
         "ui.menu.list" => ok(serde_json::to_value(crate::menus::menu_items_with_focus(app, ctx)).unwrap_or_default()),
         "ui.inspect" => ok(inspect(app, ctx)),
+        "ui.cloudRender.submitCurrent" => {
+            // The host page's render of the project the editor holds now: the same request the
+            // export panel's Send to Queue makes with Cloud rendering on.
+            let settings = p.get("settings").cloned().unwrap_or_else(|| json!({}));
+            let name = s("name").unwrap_or("Render").to_string();
+            let project = String::from_utf8_lossy(&filmcraft_format::encode(&app.session.project, false)).into_owned();
+            match app.cloud_render_request(crate::CloudRenderRequest::Submit { project, settings, name }) {
+                Ok(value) => ok(value),
+                Err(error) => err(error),
+            }
+        }
         "ui.layout.export" => {
             let size = ctx.content_rect().size();
             match LayoutPreset::capture(&app.ui, [size.x, size.y]).and_then(|preset| serde_json::to_value(preset).map_err(|error| error.to_string())) {

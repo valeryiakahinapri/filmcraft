@@ -120,7 +120,11 @@ impl PanelSpecs<PanelKind> for FilmSpecs {
             PanelKind::Program | PanelKind::Source | PanelKind::ReferenceMonitor | PanelKind::LumetriScopes => WindowKind::Document,
             _ => WindowKind::Tool,
         };
-        PanelSpec::new(title).window_kind(kind).allow_native(true)
+        let mut spec = PanelSpec::new(title.clone()).window_kind(kind).allow_native(true);
+        // A dock column collapsed to its icon rail (and each flyout cell) needs an icon per panel:
+        // the panel's initial, as craft-ui draws for anything without an icon of its own.
+        spec.icon = Some(craft_ui::primitives::IconSpec::initial(&title));
+        spec
     }
 }
 
@@ -529,7 +533,7 @@ impl FilmcraftApp {
         let focus = self.dock_focus;
         let taken = output.actions.len();
         for (index, action) in output.actions.into_iter().chain(output.requested).enumerate() {
-            for action in self.close_keeping_timeline(action) {
+            for action in self.close_keeping_timeline(fold_narrow_column(&self.ui.dock, action)) {
                 if let Err(error) = self.dock_command(&ctx, action) {
                     self.ui.status = error;
                 }
@@ -813,6 +817,34 @@ impl DockPanels<PanelKind> for FilmPanels<'_> {
             self.seq_menu_viewport = ui.ctx().viewport_id();
         }
         self.seq_actions.extend(actions);
+    }
+}
+
+/// A dock column dragged narrower than this folds to its icon rail instead of shrinking into a
+/// sliver: the drag's last resize becomes the fold, and the column keeps its width for when it
+/// expands again.
+const FOLD_WIDTH: f32 = 180.0;
+
+/// Whether `panel` sits in a docked column (`Node::Dock`), and whether that column is iconic.
+fn docked_column(layout: &Layout<PanelKind>, panel: PanelKind) -> Option<bool> {
+    fn find(node: &Node<PanelKind>, panel: PanelKind) -> Option<bool> {
+        match node {
+            Node::Dock { columns, .. } => {
+                columns.iter().find_map(|column| column.groups.iter().any(|group| group.panels.contains(&panel)).then_some(column.iconic))
+            }
+            Node::Split { first, second, .. } => find(first, panel).or_else(|| find(second, panel)),
+            _ => None,
+        }
+    }
+    layout.root.as_ref().and_then(|root| find(root, panel))
+}
+
+/// The fold of a narrow column: a resize that asks for less than [`FOLD_WIDTH`] folds an expanded
+/// column to icons instead of leaving a sliver of a panel.
+fn fold_narrow_column(layout: &Layout<PanelKind>, action: Action<PanelKind>) -> Action<PanelKind> {
+    match action {
+        Action::ResizeColumn { panel, width, .. } if width < FOLD_WIDTH && docked_column(layout, panel) == Some(false) => Action::set_iconic(panel, true),
+        other => other,
     }
 }
 

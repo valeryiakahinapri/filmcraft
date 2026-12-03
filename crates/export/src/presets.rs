@@ -58,6 +58,23 @@ fn short_form(kbps: u32, max_kbps: u32) -> ExportSettings {
     ExportSettings { scaling: Scaling::ScaleToFill, effects: ExportEffects { loudness, ..Default::default() }, ..h264(Some((1080, 1920)), kbps, max_kbps) }
 }
 
+/// Hongguo short drama (红果短剧) upload preset: 9:16 H.264 High at 30 fps, VBR 1 pass, AAC-LC
+/// 48 kHz stereo, a keyframe every 2 s and Rec.709, scaled to fill so no black bars reach the
+/// platform. `size` is the frame size, `kbps`/`max_kbps` the target and ceiling, `audio_kbps` the
+/// AAC bitrate.
+fn hongguo(size: (u32, u32), kbps: u32, max_kbps: u32, audio_kbps: u32) -> ExportSettings {
+    let loudness = LoudnessNormalization { enabled: true, target_lufs: SHORT_FORM_LUFS, true_peak_dbtp: SHORT_FORM_PEAK_DBTP };
+    ExportSettings {
+        frame_size: Some(size),
+        frame_rate: Some(FrameRate::new(30, 1)),
+        keyframe_distance: Some(60),
+        scaling: Scaling::ScaleToFill,
+        effects: ExportEffects { loudness, ..Default::default() },
+        audio: AudioSettings { codec: AudioCodec::Aac, sample_rate: Some(48_000), channels: 2, bitrate_kbps: audio_kbps, bits: 16, ..Default::default() },
+        ..h264(Some(size), kbps, max_kbps)
+    }
+}
+
 fn adaptive(bpp: f32) -> ExportSettings {
     ExportSettings { adaptive_bitrate: Some(bpp), max_bitrate_kbps: None, ..h264(None, 10_000, 0) }
 }
@@ -156,6 +173,21 @@ pub fn builtin_presets() -> Vec<ExportPreset> {
             web,
             "H.264 9:16 portrait, scaled to fill, VBR 1 pass, 12 Mbps, loudness normalized to −14 LUFS",
             short_form(12_000, 16_000),
+        ),
+        // Hongguo short drama (红果短剧): the platform's own upload guidance — 9:16 H.264 High at
+        // 30 fps, 8–12 Mbps VBR, AAC-LC 48 kHz stereo, keyframes every 2 s, Rec.709, no black bars
+        // — so the file plays as uploaded instead of being re-transcoded.
+        p(
+            "Hongguo Short Drama 1080×1920",
+            web,
+            "H.264 High 9:16 portrait for Hongguo short drama: 1080×1920 at 30 fps, VBR 1 pass 10 Mbps, keyframes every 2 s, AAC-LC 48 kHz 192 kbps, Rec.709, scaled to fill",
+            hongguo((1080, 1920), 10_000, 12_000, 192),
+        ),
+        p(
+            "Hongguo Short Drama 720×1280",
+            web,
+            "H.264 High 9:16 portrait for Hongguo short drama: 720×1280 at 30 fps, VBR 1 pass 6 Mbps, keyframes every 2 s, AAC-LC 48 kHz 128 kbps, Rec.709, scaled to fill",
+            hongguo((720, 1280), 6_000, 8_000, 128),
         ),
         p("Apple ProRes 422 HQ", bc, "QuickTime, ProRes 422 HQ, 24-bit 48 kHz PCM", mov(Format::ProRes, "hq")),
         p("Apple ProRes 422", bc, "QuickTime, ProRes 422, 24-bit 48 kHz PCM", mov(Format::ProRes, "standard")),

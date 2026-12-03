@@ -45,7 +45,13 @@ pub fn craft_theme(t: &Tokens) -> Arc<craft_theme::ThemeDef> {
         def.pins.dark.colors.insert(token, panel);
         def.pins.light.colors.insert(token, panel);
     }
-    def.pins.dark.colors.insert(craft_theme::ColorToken::LineBorder, line);
+    // Every frame craft-ui strokes and every split line it draws at rest read `LineBorder`. In
+    // the dark themes that line is the gap's own colour, so the square group frame and the
+    // splitter's resting line vanish into the space between panels: the dark gap *is* the
+    // separator, and the splitter's accent appears only under the pointer or while it drags.
+    // Light keeps the separator tone its look already had.
+    let dark_line = craft_theme::Rgba([t.app_bg.r(), t.app_bg.g(), t.app_bg.b(), 255]);
+    def.pins.dark.colors.insert(craft_theme::ColorToken::LineBorder, if t.kind == ThemeKind::Light { line } else { dark_line });
     def.pins.light.colors.insert(craft_theme::ColorToken::LineBorder, line);
     def.shape = Some(craft_theme::ShapeSeed {
         radius: Some(craft_theme::RadiusSet { sm: 2.0, control: 4.0, surface: CARD_RADIUS, window: 12.0, panel: CARD_RADIUS, button: 999.0, pill: 999.0 }),
@@ -654,6 +660,25 @@ mod tests {
         assert_eq!(light.card_border, light.separator, "Light keeps the border tone that already matched the gap");
         let accessible = Tokens::for_kind(ThemeKind::Dark).with_appearance(None, true);
         assert_eq!(accessible.card_border, Color32::from_rgb(0x50, 0x50, 0x50), "accessible contrast keeps a visible card edge");
+    }
+
+    /// The seam between panels is the gap itself: craft-ui's frame stroke and the splitter's
+    /// resting line both read `LineBorder`, so in the dark themes that token is the app
+    /// background (the line disappears; only the splitter's hover accent shows). Light keeps the
+    /// separator tone its look already had, and the dark token stays distinct from the panel fill.
+    #[test]
+    fn the_dock_seam_is_the_gap_in_the_dark_themes() {
+        for kind in [ThemeKind::Dark, ThemeKind::Medium] {
+            let t = Tokens::for_kind(kind);
+            let theme = craft_theme(&t);
+            let line = theme.pins.dark.colors.get(&craft_theme::ColorToken::LineBorder).copied().unwrap();
+            assert_eq!(line, craft_theme::Rgba([t.app_bg.r(), t.app_bg.g(), t.app_bg.b(), 255]), "{kind:?}'s frame and splitter line is the gap colour");
+            assert_ne!(line, craft_theme::Rgba([t.panel_bg.r(), t.panel_bg.g(), t.panel_bg.b(), 255]), "{kind:?}'s seam is not the panel fill");
+        }
+        let light = craft_theme(&Tokens::for_kind(ThemeKind::Light));
+        let line = light.pins.dark.colors.get(&craft_theme::ColorToken::LineBorder).copied().unwrap();
+        let t = Tokens::for_kind(ThemeKind::Light);
+        assert_eq!(line, craft_theme::Rgba([t.separator.r(), t.separator.g(), t.separator.b(), 255]), "Light's seam keeps its separator tone");
     }
 
     #[test]

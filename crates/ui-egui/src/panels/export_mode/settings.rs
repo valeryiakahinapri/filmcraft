@@ -1,3 +1,5 @@
+use serde_json::Value;
+
 use super::{
     AudioCodec, BitrateMode, ExportSettings, ExrCompression, FieldOrder, FileDialog, FilmcraftApp, Format, FrameRate, GpuRendering, H264Profile,
     HardwareEncoding, Multiplexer, MxfVideoCodec, Placement, PresetManager, Rect, Reg, SampleFormat, Sense, TextOverlay, Tokens, apply_preset, is_export_busy,
@@ -74,8 +76,18 @@ fn combo_tips(
 /// Why a format cannot be exported on this machine, or None when it can. H.265 and AV1 have no
 /// software encoder: without a hardware one (NVENC on NVIDIA, VideoToolbox on macOS) they are
 /// greyed out with the reason, instead of failing at export time.
-fn unavailable_why(format: Format) -> Option<&'static str> {
+fn unavailable_why(format: Format, cloud: &Value) -> Option<&'static str> {
     if filmcraft_engine::export::available(format) {
+        return None;
+    }
+    // A cloud render runs on the cloud host's encoders: a format the service reports is offered
+    // even where this device has no encoder for it (H.265 where the host has NVENC).
+    let key = match format {
+        Format::Hevc => "hevc",
+        Format::Av1 => "av1",
+        _ => "",
+    };
+    if !key.is_empty() && cloud["encoders"][key] == true {
         return None;
     }
     Some(match format {
@@ -240,6 +252,9 @@ pub(crate) const PARS: [(&str, Option<(u32, u32)>); 6] = [
 ];
 
 pub(super) fn settings_column(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
+    // The cloud queue's encoders, when this export goes there: they decide which formats are
+    // offered (H.265 needs an encoder somewhere, and the cloud host may have one).
+    let cloud = if app.ui.export.cloud_render { app.cloud_render_request(crate::CloudRenderRequest::Capabilities).unwrap_or(Value::Null) } else { Value::Null };
     let t = app.tokens;
     let mut reg = Reg::default();
     let mut open_manager = false;
@@ -318,7 +333,7 @@ pub(super) fn settings_column(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: R
             });
             row(ui, &t, tl!("Format"), |ui| {
                 // a format without an encoder here says why: H.265 and AV1 have hardware encoders only
-                let labels: Vec<(String, Option<&str>)> = Format::ALL.iter().map(|f| (f.label().to_string(), unavailable_why(*f))).collect();
+                let labels: Vec<(String, Option<&str>)> = Format::ALL.iter().map(|f| (f.label().to_string(), unavailable_why(*f, &cloud))).collect();
                 if let Some(i) = combo_why(ui, &mut reg, "export.format", ex.settings.format.label(), &labels, ui.available_width() - 4.0) {
                     let f = Format::ALL[i];
                     if f != ex.settings.format {
@@ -337,7 +352,7 @@ pub(super) fn settings_column(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: R
             });
             // a preset can name a format this machine cannot encode (an H.265 preset without a hardware
             // encoder): say so where the format is chosen, before the export fails
-            if let Some(why) = unavailable_why(ex.settings.format) {
+            if let Some(why) = unavailable_why(ex.settings.format, &cloud) {
                 let r = ui.label(egui::RichText::new(why).color(t.danger).small());
                 reg.add("export.format.unavailable", r.rect, why);
             }

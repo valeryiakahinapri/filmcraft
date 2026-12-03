@@ -129,6 +129,22 @@ pub fn install() -> Result<(), JsValue> {
     let window = web_sys::window().ok_or("no window")?;
     let obj: js_sys::Object = js_sys::Reflect::get(&window, &"filmcraft".into())?.unchecked_into();
     crate::cloud::install(&obj)?;
+    crate::cloud_render::install(&obj)?;
+    // `submitCurrent` needs the app's own project, so it rides the control channel like `inspect`.
+    let cloud: js_sys::Object = js_sys::Reflect::get(&obj, &"cloudRender".into())?.unchecked_into();
+    set_fn(
+        &cloud,
+        "submitCurrent",
+        Closure::<dyn Fn(JsValue, JsValue) -> js_sys::Promise>::new(|settings: JsValue, name: JsValue| {
+            future_to_promise(async move {
+                let settings: Value = serde_json::from_str(&js_sys::JSON::stringify(&settings)?.as_string().unwrap_or_else(|| "{}".into()))
+                    .map_err(|error| JsValue::from(js_sys::Error::new(&format!("invalid settings JSON: {error}"))))?;
+                let params = json!({"settings": settings, "name": name.as_string().unwrap_or_else(|| "Render".into())});
+                control_result(send("ui.cloudRender.submitCurrent", params).await)
+            })
+        })
+        .into_js_value(),
+    )?;
     set_fn(
         &obj,
         "createBridge",

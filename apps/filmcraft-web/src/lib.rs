@@ -22,6 +22,7 @@ pub mod api;
 pub mod audio;
 pub mod bridge;
 pub mod cloud;
+pub mod cloud_render;
 mod cloud_rules;
 pub mod download_pacing;
 pub mod fs;
@@ -246,6 +247,7 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
                 let mut app = FilmcraftApp::new(session);
                 import::install_hooks(&mut app);
                 fullscreen::install_hooks(&mut app);
+                cloud_render::install_hooks(&mut app);
                 // Player mode: the monitor and its transport fill the window; no editor chrome.
                 app.ui.player_mode = player_mode;
                 // The web build is embedded: its host hands it the project to open, so the Import

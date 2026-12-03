@@ -871,10 +871,10 @@ fn h264_input_converted_ahead_encodes_to_the_same_packets() {
     assert!(plain == encode_all(true), "converting ahead changed the packets");
 }
 
-/// The report names the video encoder that ran. An export that asked for hardware encoding and got
-/// the software encoder says so: a two-pass H.264 export with Hardware encoding Auto came out of the
-/// software encoder with nothing saying that NVENC had not run. No hardware encoder is registered
-/// here, so the software one runs both passes, and the warning comes once.
+/// The report names the video encoder that ran. A hardware encoder that declined the export is
+/// reported once (a two-pass H.264 export with Hardware encoding Auto that NVENC refused), while a
+/// machine with no hardware encoder at all is the ordinary case for the Auto default and says
+/// nothing: warning on every export would be noise.
 #[test]
 fn the_report_names_the_encoder_and_says_when_hardware_was_not_used() {
     let (p, seq, m) = project();
@@ -887,11 +887,11 @@ fn the_report_names_the_encoder_and_says_when_hardware_was_not_used() {
     };
     let r = export(&p, seq, &two_pass, &m, &Progress::default()).unwrap();
     assert_eq!(r.encoder.as_deref(), Some("software"));
-    assert_eq!(r.warnings, ["hardware encoding is Auto, but no hardware H.264 encoder is available here; the software encoder ran"]);
+    assert!(r.warnings.is_empty(), "no hardware encoder here is the ordinary case, not a warning");
     let json = serde_json::to_value(&r).unwrap();
     assert_eq!(json["encoder"], "software");
-    assert_eq!(json["warnings"][0], r.warnings[0].as_str());
-    // hardware encoding Off (the default): the encoder is named, and there is nothing to warn about
+    assert!(json.get("warnings").is_none(), "no empty warning list");
+    // hardware encoding Off: the encoder is named, and there is nothing to warn about
     let r = export(&p, seq, &ExportSettings { format: Format::ProRes, path: tmp("hw-off.mov"), ..Default::default() }, &m, &Progress::default()).unwrap();
     assert_eq!(r.encoder.as_deref(), Some("software"));
     assert!(serde_json::to_value(&r).unwrap().get("warnings").is_none(), "no empty list");

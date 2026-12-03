@@ -105,6 +105,26 @@ pub struct HostHooks {
     /// Whether the window is fullscreen when the host owns it (the browser tracks it through
     /// `fullscreenchange`). Without the hook the viewport's own report is used.
     pub fullscreen: Option<Box<dyn Fn() -> bool>>,
+    /// The host's cloud render queue, when it has one (the web build talks to the cloud workspace
+    /// service, whose host runs FilmCraft's CLI with its own encoders). The export panel asks for
+    /// the capabilities, submits the project with its settings, reads the queue and removes or
+    /// downloads jobs; without the hook cloud rendering is not offered.
+    pub cloud_render: Option<Box<dyn FnMut(CloudRenderRequest) -> Result<serde_json::Value, String>>>,
+}
+
+/// One request to the host's cloud render queue ([`HostHooks::cloud_render`]).
+#[derive(Clone, Debug)]
+pub enum CloudRenderRequest {
+    /// The service's encoders (`render`, `encoders`, `hevcHdr`, …), or `Null` before the answer.
+    Capabilities,
+    /// Queue a render of `project` (the `.fcproj` document) with `settings` and the display `name`.
+    Submit { project: String, settings: serde_json::Value, name: String },
+    /// The queue as the host last saw it: an array of job objects.
+    List,
+    /// Cancel a job and remove it.
+    Remove { id: String },
+    /// Save a finished job's file (the host downloads it).
+    Download { id: String },
 }
 
 /// What [`HostHooks::clipboard_media`] found on the system clipboard.

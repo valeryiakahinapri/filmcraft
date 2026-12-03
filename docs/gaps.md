@@ -355,16 +355,18 @@ platforms** G4, G9, G17; **performance** G16; **ecosystem** G11; **measurement**
 ## G20. The web app shell
 
 - **Missing:** the platform substitutions a production embed still needs — microphone capture
-  (voice-over), clipboard file/image paste, folder pickers, AccessKit accessibility, system-font
-  CJK/RTL fallbacks, HEVC/AV1 export (no software encoder exists; see the cloud-backend strategy
-  in [web-parity.md](web-parity.md)). WebCodecs decode, WebCodecs H.264 encode (opt-in), audio,
-  OPFS storage with quota handling, streamed cloud sources and the `?player` preview player exist.
+  (voice-over), clipboard file/image paste, folder pickers, AccessKit accessibility and system-font
+  CJK/RTL fallbacks. WebCodecs decode, WebCodecs H.264 encode (on by default), audio, OPFS storage
+  with quota handling, streamed cloud sources, the `?player` preview player and the cloud render
+  queue (which brings HEVC/AV1 and GPU rendering from the cloud host) exist; see
+  [web-parity.md](web-parity.md).
 - **Estimate:** 30–60 h. Docs: [web.md](web.md), [web-parity.md](web-parity.md).
 
 ## Revision history
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-03 | minor | G20: the cloud render queue shipped (HEVC/AV1 and GPU rendering on the cloud host); hardware encoding is the default; what remains are the user-local browser substitutions |
 | 2026-12-02 | minor | G20 re-scoped: WebCodecs decode/encode, storage quota handling, streamed cloud sources and the preview player shipped; what remains are the browser-platform substitutions |
 | 2026-10-30 | minor | G14: three key languages have no catalog (Hindi, Arabic, Vietnamese); Korean, Italian, German and Russian are near-complete; Ukrainian is menus only; G13 GIF transparency retained |
 | 2026-10-12 | minor | Removed shipped items: AVI import (#598), FLAC in MP4 (#603), multicam paging, deselect on empty space (#683), Project marquee (#578), image-sequence downloads in Chrome (#378), slow interchange import (#461) |

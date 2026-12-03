@@ -83,6 +83,13 @@ pub struct ExportUi {
     /// Range follows them again (Source In/Out with marks set, else Entire Source; #2749). Part of
     /// the state, so a `ui.set` of other export fields keeps it (and a chosen Range stays).
     pub range_for: Option<(u64, Option<i64>, Option<i64>)>,
+    /// Send to Queue hands the export to the host's cloud render queue instead of the local one
+    /// (the web build with a cloud workspace service). Only offered when the host has one.
+    #[serde(default)]
+    pub cloud_render: bool,
+    /// The cloud queue as the host last reported it (not saved with the UI state).
+    #[serde(skip)]
+    pub cloud_jobs: serde_json::Value,
 }
 
 impl Default for ExportUi {
@@ -103,6 +110,18 @@ impl Default for ExportUi {
             quick_path: String::new(),
             quick_preset: String::new(),
             range_for: None,
+            cloud_render: false,
+            cloud_jobs: serde_json::Value::Null,
+        }
+    }
+}
+
+impl FilmcraftApp {
+    /// One request to the host's cloud render queue ([`crate::HostHooks::cloud_render`]).
+    pub(crate) fn cloud_render_request(&mut self, request: crate::CloudRenderRequest) -> Result<Value, String> {
+        match self.hooks.cloud_render.as_mut() {
+            Some(call) => call(request),
+            None => Err(tl!("Cloud rendering is not available in this build").to_string()),
         }
     }
 }
@@ -134,7 +153,7 @@ impl Reg {
     }
 }
 
-fn settings_json(s: &ExportSettings) -> Value {
+pub(crate) fn settings_json(s: &ExportSettings) -> Value {
     serde_json::to_value(s).unwrap_or_default()
 }
 
@@ -217,6 +236,12 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
         return;
     };
     sync_sequence(app);
+    // The cloud queue, when this export goes to it: one cached read per repaint, refreshed by the
+    // host about once a second.
+    if app.ui.export.cloud_render {
+        let jobs = app.cloud_render_request(crate::CloudRenderRequest::List).unwrap_or(Value::Null);
+        app.ui.export.cloud_jobs = jobs;
+    }
     let before = settings_json(&app.ui.export.settings);
     queue_column(app, ui, left);
     settings_column(app, ui, mid);
@@ -231,6 +256,9 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
     preset_manager(app, ui.ctx());
     if app.session.export_queue.is_active() || app.session.jobs.iter().any(|j| !j.progress.finished.load(std::sync::atomic::Ordering::Relaxed)) {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+    }
+    if app.ui.export.cloud_render {
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(1000));
     }
 }
 

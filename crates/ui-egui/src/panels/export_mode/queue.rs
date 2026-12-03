@@ -14,8 +14,28 @@ pub(super) fn queue_column(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect
     p.text(pos2(mf.min.x + 10.0, mf.center().y), Align2::LEFT_CENTER, tl!("Media File"), Tokens::ui(12.5), t.text);
     reg.add("export.destination.mediaFile", mf, "Media File");
     let qtop = mf.max.y + 18.0;
-    let n = app.session.export_queue.items.len();
+    let cloud_jobs: Vec<Value> = app.ui.export.cloud_jobs.as_array().cloned().unwrap_or_default();
+    let n = app.session.export_queue.items.len() + cloud_jobs.len();
     p.text(pos2(rect.min.x + 14.0, qtop), Align2::LEFT_CENTER, tlf!("Queue ({n})", n), Tokens::semibold(13.0), t.text);
+    // The cloud queue, when the host has one: Send to Queue then renders on the cloud host, whose
+    // encoders (H.265, a GPU) the browser does not have.
+    let has_cloud = app.hooks.cloud_render.is_some();
+    let mut cloud_ready = false;
+    if has_cloud {
+        cloud_ready = app.cloud_render_request(crate::CloudRenderRequest::Capabilities).is_ok_and(|caps| caps["render"] == true);
+    }
+    let mut cloud_action: Option<crate::CloudRenderRequest> = None;
+    if has_cloud {
+        let checkbox = Rect::from_min_size(pos2(rect.max.x - 150.0, qtop - 11.0), vec2(142.0, 22.0));
+        let mut row = ui.new_child(egui::UiBuilder::new().max_rect(checkbox).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        let response = row.add_enabled(cloud_ready, egui::Checkbox::new(&mut app.ui.export.cloud_render, tl!("Cloud rendering")));
+        reg.add("export.cloudRender", response.rect, "Cloud rendering");
+        if !cloud_ready {
+            response.on_hover_text(tl!("The cloud workspace service is not available; start it on the render host"));
+        } else {
+            response.on_hover_text(tl!("Render on the cloud host instead of this device: H.265 and GPU rendering become available"));
+        }
+    }
     let body = Rect::from_min_max(pos2(rect.min.x + 8.0, qtop + 14.0), pos2(rect.max.x - 8.0, rect.max.y - 40.0));
     let items: Vec<Value> = app.session.execute("export.queue.list", json!({})).ok().and_then(|v| v["items"].as_array().cloned()).unwrap_or_default();
     let now = app.now();
@@ -85,6 +105,50 @@ pub(super) fn queue_column(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect
                 .response;
             reg.add(format!("export.queue.item.{id}"), r.rect, status);
         }
+        // The cloud queue's jobs: rendered on the cloud host, so the row shows its state and
+        // size instead of a frame progress, and its buttons remove or download it.
+        for job in &cloud_jobs {
+            let id = job["id"].as_str().unwrap_or_default();
+            let status = job["status"].as_str().unwrap_or("");
+            let frame =
+                egui::Frame::NONE.fill(if items.len().is_multiple_of(2) { t.row_alt } else { Color32::TRANSPARENT }).inner_margin(egui::Margin::same(6));
+            let r = frame
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(egui::RichText::new(format!("{} · {}", job["name"].as_str().unwrap_or("Render"), tl!("Cloud"))).size(12.0).color(t.text));
+                    let (label, col) = match status {
+                        "queued" => (tl!("Queued").to_string(), t.text_dim),
+                        "running" => (tlf!("Rendering {mib} MiB", mib = format!("{:.1}", job["bytes"].as_f64().unwrap_or(0.0) / (1024.0 * 1024.0))), t.accent),
+                        "done" => (tl!("Done").to_string(), t.render_green),
+                        "failed" => (tlf!("Failed: {e}", e = job["error"].as_str().unwrap_or("")), t.danger),
+                        _ => (tl!("Cancelled").to_string(), t.text_faint),
+                    };
+                    ui.label(egui::RichText::new(format!("{} · {}", crate::i18n::t(job["format"].as_str().unwrap_or("h264")), label)).size(11.0).color(col));
+                    ui.horizontal(|ui| {
+                        if status == "done" {
+                            let b = ui.add(egui::Button::new(egui::RichText::new(tl!("Download")).size(11.0)).small());
+                            reg.add(format!("export.queue.cloud.{id}.download"), b.rect, "Download");
+                            if b.clicked() {
+                                cloud_action = Some(crate::CloudRenderRequest::Download { id: id.to_string() });
+                            }
+                        }
+                        let b = ui.add_enabled(status != "running", egui::Button::new(egui::RichText::new(tl!("Remove")).size(11.0)).small());
+                        reg.add(format!("export.queue.cloud.{id}.remove"), b.rect, "Remove");
+                        if b.clicked() {
+                            cloud_action = Some(crate::CloudRenderRequest::Remove { id: id.to_string() });
+                        }
+                        if status == "running" {
+                            let b = ui.add(egui::Button::new(egui::RichText::new(tl!("Cancel")).size(11.0)).small());
+                            reg.add(format!("export.queue.cloud.{id}.cancel"), b.rect, "Cancel");
+                            if b.clicked() {
+                                cloud_action = Some(crate::CloudRenderRequest::Remove { id: id.to_string() });
+                            }
+                        }
+                    });
+                })
+                .response;
+            reg.add(format!("export.queue.cloud.{id}"), r.rect, status);
+        }
     });
     // footer
     let running = app.session.export_queue.running;
@@ -112,5 +176,10 @@ pub(super) fn queue_column(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect
         && let Err(e) = app.session.execute(cmd, p)
     {
         app.ui.status = e.to_string();
+    }
+    if let Some(request) = cloud_action
+        && let Err(e) = app.cloud_render_request(request)
+    {
+        app.ui.status = e;
     }
 }

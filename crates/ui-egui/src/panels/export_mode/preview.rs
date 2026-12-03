@@ -1,4 +1,5 @@
 use super::settings::{DragOptions, combo, drag};
+use super::settings_json;
 use super::{
     Align2, CUSTOM, Color32, ExportUi, FilmcraftApp, FrameKey, Rect, Reg, Scaling, Sense, Target, Tick, Tokens, Value, active_export_job, export_params,
     format_bytes, is_export_busy, json, output_path, pos2, vec2,
@@ -326,14 +327,27 @@ pub(super) fn preview_column(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Re
         }
     }
     if qresp.clicked() && !busy {
-        let mut p = export_params(app);
-        if app.ui.export.preset != CUSTOM {
-            // the queue shows which preset an item came from
-            p["preset"] = json!(app.ui.export.preset);
-        }
-        match app.session.execute("export.queue.add", p) {
-            Ok(_) => app.ui.status = tl!("Added to the export queue").into(),
-            Err(e) => app.ui.status = e.to_string(),
+        if app.ui.export.cloud_render {
+            // The cloud queue: the project document and the settings go to the cloud workspace
+            // service, whose host renders them with its own encoders (H.265, a GPU).
+            // The project document as the CLI reads it: the fcproj envelope `filmcraft_format` writes.
+            let project = String::from_utf8_lossy(&filmcraft_format::encode(&app.session.project, false)).into_owned();
+            let name = if app.ui.export.file_name.trim().is_empty() { "Render" } else { app.ui.export.file_name.trim() };
+            let settings = settings_json(&app.ui.export.settings);
+            match app.cloud_render_request(crate::CloudRenderRequest::Submit { project, settings, name: name.to_string() }) {
+                Ok(_) => app.ui.status = tl!("Submitted to the cloud render queue").into(),
+                Err(e) => app.ui.status = e,
+            }
+        } else {
+            let mut p = export_params(app);
+            if app.ui.export.preset != CUSTOM {
+                // the queue shows which preset an item came from
+                p["preset"] = json!(app.ui.export.preset);
+            }
+            match app.session.execute("export.queue.add", p) {
+                Ok(_) => app.ui.status = tl!("Added to the export queue").into(),
+                Err(e) => app.ui.status = e.to_string(),
+            }
         }
     }
 }

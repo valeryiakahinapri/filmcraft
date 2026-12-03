@@ -428,6 +428,38 @@ The optional proxy is always cached locally for playback. This PoC does not tran
 upload a proxy created elsewhere or by a native FilmCraft workflow. The production replacement
 will need authenticated access, tenant/workspace isolation, quotas, HTTPS, and object storage.
 
+### Cloud rendering
+
+The same service renders: it runs FilmCraft's own CLI on its host, so a browser that has no H.265
+encoder and no GPU compositor can still export them. `filmcraft-cloud` finds `filmcraft-cli` on
+`PATH` (or `FILMCRAFT_CLI`) and asks it once which encoders the host has:
+
+```sh
+FILMCRAFT_CLI=/path/to/filmcraft-cli \
+cargo run -p filmcraft-cloud -- --listen 127.0.0.1:8766 --data-dir ./filmcraft-cloud-data
+```
+
+| Endpoint | |
+|---|---|
+| `GET /api/v1/capabilities` | `render` (whether the CLI answered) and its `encoders` (`h264`, `hevc`, `av1`, …) plus `hevcHdr` |
+| `POST /api/v1/render` | `{project, settings, name, media}`; `media` maps every virtual media path the project names to its cloud asset id, and the service rewrites those paths to its stored files |
+| `GET /api/v1/render` | the queue, newest job last, each with `status`, `bytes` and `error` |
+| `GET /api/v1/render/{id}` | one job |
+| `GET /api/v1/render/{id}/events` | SSE: a `status` event whenever the job changes, a comment heartbeat, then the stream ends |
+| `GET /api/v1/render/{id}/file` | the finished file, with `Range` and `ETag` |
+| `POST /api/v1/render/{id}/cancel` · `DELETE /api/v1/render/{id}` | cancel (kill a running CLI) and remove |
+
+`filmcraft.cloudRender` wraps the same API for the host page (`capabilities`, `submit`, `list`,
+`get`, `cancel`, `remove`, `download`, `events`), and the export panel's **Cloud rendering**
+checkbox sends *Send to Queue* there instead of to the local queue: the queue column lists cloud
+jobs beside local ones, and the format list offers H.265/AV1 exactly when the service's encoders
+say the host has them. A submit carries the project document (`filmcraft_format`) and the export
+settings; only formats that produce one file can be rendered (an image sequence is refused).
+
+The queue is one job at a time, in the order submitted. A render that dies with the service is
+marked failed on the next start. Nothing is transcoded in the browser: the browser uploads, waits
+and downloads.
+
 ## Browser test
 
 The Node bridge oracle compares command metadata, descriptions, and JSON-Lines results against

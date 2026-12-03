@@ -22,11 +22,11 @@ Statuses: **works** (parity) · **partial** (works with a substitute or limits) 
 | 10 | Audio scrubbing | stub | Disabled while scrubbing (no dedicated scrub stream); scrub previews are rate-limited and proxy-based instead. |
 | 11 | Microphone capture / voice-over | missing | No `getUserMedia` input wired; the voice-over input is synthetic. **Cloud cannot help** — capture is local to the user's machine. |
 | 12 | GPU compositing | partial | WebGPU-only (no WebGL backend in the build); CPU compositor fallback when the adapter lacks the caps. No adapter choice, no `--graphics`, no software step-down. |
-| 13 | Off-screen GPU export renderer | missing | `ExportRenderer` is native-only (browser GPU handles are not `Send`); exports render on the CPU. A **cloud backend** could render GPU-heavy timelines remotely. |
+| 13 | Off-screen GPU export renderer | cloud | `ExportRenderer` is native-only (browser GPU handles are not `Send`); local exports render on the CPU. A cloud render runs on the cloud host's GPU compositor. |
 | 14 | Video decode — software | works | The identical pure-Rust decoders (H.264, HEVC, VP9, AV1, ProRes, DNxHR, MJPEG, MPEG-2, AAC, Opus…). |
 | 15 | Video decode — hardware | partial | WebCodecs `VideoDecoder` for H.264/HEVC/VP9/AV1 **in MP4/MOV**; automatic fallback to the software decoder. No hardware decode for Matroska/MXF/Ogg containers. |
 | 16 | Video encode — H.264 | works | Three paths: the browser's encoder through WebCodecs (hardware when present; **opt-in per export**, Hardware encoding: Auto; single-pass 8-bit SDR MP4/MOV only), and the built-in software encoder (every setting: two-pass, High 10, HDR, MXF Annex B) single-threaded/stepped. |
-| 17 | Video encode — HEVC, AV1 | missing on web | Hardware-only encoders are registered natively; no software encoder exists on any target. A **cloud backend** (native headless with VideoToolbox/NVENC) is the remote path. |
+| 17 | Video encode — HEVC, AV1 | cloud | Hardware-only encoders are registered natively; no software encoder exists on any target. The cloud render queue runs them on the cloud host: the format list offers H.265/AV1 as soon as the service's `encoders` reports them (`filmcraft.cloudRender.capabilities()`). |
 | 18 | Video encode — ProRes / DNxHR / APV / MJPEG | works | The same software encoders as native, stepped on the UI thread. |
 | 19 | Audio encode (AAC, FLAC, MP3, PCM) | works | Same encoders as native. |
 | 20 | Export execution | partial | Stepped (one frame per `pump_jobs`, batch 1, no render/encode overlap) — the same output bytes, slower and cooperative. Output is a (paced) download or handed to the host. |
@@ -43,7 +43,7 @@ Statuses: **works** (parity) · **partial** (works with a substitute or limits) 
 | 31 | Local storage (OPFS) | works | Quota-aware: `navigator.storage.persist()` at start-up, `estimate()` reported (`filmcraft.storage.info()`), quota errors evict the oldest cached media/proxies (never `recovery/`) and retry, near-full warns once. Sources too large for the quota stream instead of downloading. |
 | 32 | Keyboard shortcuts | works | The same engine registry; no native macOS menu shortcut display. |
 | 33 | Control channel for agents | partial | `window.filmcraft` JS API + the headless `FilmCraftBridge` (same command registry). No TCP/stdio/MCP, no exit codes. |
-| 34 | Headless CLI | missing | No path-based CLI, MCP server, or stdout JSON stream in the browser. The bridge mirrors its commands; a **cloud backend** can run the real CLI remotely. |
+| 34 | Headless CLI | cloud | No path-based CLI, MCP server, or stdout JSON stream in the browser. The bridge mirrors its commands; the cloud render queue runs the real CLI on the cloud host. |
 | 35 | Network / HTTP | partial | Browser `fetch` only, CORS applies. URL media import, cloud workspace, ranged streaming. |
 | 36 | App update checks | missing | Native-only; the check returns nothing on web (a hosted page is updated by redeploying it). |
 | 37 | Crash logs | partial | In-page failure overlay + `window.filmcraftLoad.fatal`; no crash files. |
@@ -65,8 +65,9 @@ closes exactly the gaps that are *compute or OS facilities*, not *user-local har
 
 | Gap | Remote strategy |
 |---|---|
-| HEVC / AV1 export (#17) | Export the timeline server-side with VideoToolbox/NVENC and stream the file back. The engine's export pipeline is headless already (`filmcraft-cli export`). |
-| GPU export rendering (#13) | Render effects-heavy timelines on the server's GPU (2.4–3.2× on such timelines natively), encode there, return the file. |
+| HEVC / AV1 export (#17) | **Implemented**: `filmcraft-cloud` queues a render and runs `filmcraft-cli export` on its host; `GET /api/v1/capabilities` reports the host's encoders, and the export panel offers H.265/AV1 when the service reports them. The finished file downloads with `Range` support. |
+| GPU export rendering (#13) | The same queue renders effects-heavy timelines on the server's GPU (2.4–3.2× on such timelines natively), encodes there, and returns the file. |
+| Queue state | `GET /api/v1/render` polls the queue, or `GET /api/v1/render/{id}/events` streams `status` events (SSE); the browser's `filmcraft.cloudRender` wraps both, and the export panel's queue column shows cloud jobs beside local ones. |
 | Transcription (#25) | `transcript.generate` against a server-side Whisper; `transcript.set` (import) already works in-browser, so only the ASR step moves. |
 | Proxy / preview baking | Transcode 480p proxies server-side for projects whose sources live in cloud storage (the cloud workspace's `X-Source-ETag` proxy contract already models this). |
 | Full CLI surface (#34) | The real `filmcraft-cli` (MCP, scripts, probes) behind the service. |
@@ -85,6 +86,11 @@ browser platform limits, and the local substitutes are the answer.
   sources prefetch while the quota plainly has room and **stream over HTTP ranges when it does
   not** (`cloudWorkspace.importAsset {mode: "auto"|"prefetch"|"stream"}`), degrading to a download
   when a server does not answer `206`.
+- **Cloud rendering**: the queue lives in the cloud workspace service and runs the CLI on its
+  host, one job at a time, with the project's media paths rewritten to the stored assets. The
+  browser submits the project document and settings; the queue is read by polling or SSE, and
+  the finished file is served with byte ranges. H.265/AV1 are offered exactly when the service's
+  `encoders` says the host has them.
 - **Local storage**: persist at start-up, report the quota, evict cached media (oldest first,
   never recovery data) on `QuotaExceededError`, and warn once when nearly full. Every failure
   path degrades — the app never depends on OPFS succeeding.

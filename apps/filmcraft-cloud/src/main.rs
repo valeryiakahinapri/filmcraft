@@ -17,7 +17,7 @@ use axum::http::header::{
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, put};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
@@ -26,6 +26,8 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt, SeekFrom};
 use tokio::sync::{Mutex, Semaphore};
 use tokio_util::io::ReaderStream;
 use url::Url;
+
+mod render;
 
 const MAX_UPLOAD_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 const MAX_ASSETS: usize = 10_000;
@@ -50,11 +52,13 @@ struct AppState {
     root: Arc<PathBuf>,
     assets: Arc<Mutex<BTreeMap<String, AssetRecord>>>,
     uploads: Arc<Semaphore>,
+    /// The render queue: jobs the CLI runs on this host, one at a time.
+    render: Arc<render::RenderState>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct AssetRecord {
+pub(crate) struct AssetRecord {
     id: String,
     source: VariantRecord,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -141,7 +145,9 @@ impl AppState {
             }
         }
         sweep_orphans(&root, &assets).await;
-        Ok(Self { root: Arc::new(root.clone()), assets: Arc::new(Mutex::new(assets)), uploads: Arc::new(Semaphore::new(MAX_CONCURRENT_UPLOADS)) })
+        let assets = Arc::new(Mutex::new(assets));
+        let render = Arc::new(render::RenderState::open(root.clone(), assets.clone()).await);
+        Ok(Self { root: Arc::new(root.clone()), assets, uploads: Arc::new(Semaphore::new(MAX_CONCURRENT_UPLOADS)), render })
     }
 
     /// A doomed upload should fail before streaming: check the knowable reasons (workspace full,
@@ -346,6 +352,12 @@ fn app(state: AppState) -> Router {
         .route("/api/v1/assets", get(list_assets))
         .route("/api/v1/assets/{id}/source", put(upload_source).get(download_source))
         .route("/api/v1/assets/{id}/proxy", put(upload_proxy).get(download_proxy))
+        .route("/api/v1/render", get(render::list).post(render::submit))
+        .route("/api/v1/render/{id}", get(render::get).delete(render::remove))
+        .route("/api/v1/render/{id}/events", get(render::events))
+        .route("/api/v1/render/{id}/file", get(render::file))
+        .route("/api/v1/render/{id}/cancel", post(render::cancel))
+        .route("/api/v1/capabilities", get(render::capabilities))
         .layer(middleware::from_fn(cors))
         .with_state(state)
 }
@@ -443,8 +455,11 @@ async fn cors(request: Request, next: Next) -> Response {
         headers.insert(VARY, HeaderValue::from_static("Origin"));
         headers.insert(ACCESS_CONTROL_EXPOSE_HEADERS, HeaderValue::from_static("ETag, Content-Range, Accept-Ranges, Content-Length"));
         if is_preflight {
-            headers.insert(ACCESS_CONTROL_ALLOW_METHODS, HeaderValue::from_static("GET, PUT, OPTIONS"));
-            headers.insert(ACCESS_CONTROL_ALLOW_HEADERS, HeaderValue::from_static("Content-Type, X-Asset-Name, X-Source-ETag, If-None-Match, Range"));
+            headers.insert(ACCESS_CONTROL_ALLOW_METHODS, HeaderValue::from_static("GET, PUT, POST, DELETE, OPTIONS"));
+            headers.insert(
+                ACCESS_CONTROL_ALLOW_HEADERS,
+                HeaderValue::from_static("Content-Type, X-Asset-Name, X-Source-ETag, If-None-Match, Range, Last-Event-ID"),
+            );
             headers.insert("access-control-max-age", HeaderValue::from_static("600"));
         }
     }
@@ -490,7 +505,7 @@ fn safe_asset_name(name: &str) -> Option<String> {
     (!clean.is_empty()).then_some(clean)
 }
 
-fn safe_header_filename(name: &str) -> String {
+pub(crate) fn safe_header_filename(name: &str) -> String {
     name.chars().map(|character| if character.is_ascii_alphanumeric() || matches!(character, '.' | '-' | '_' | ' ') { character } else { '_' }).collect()
 }
 
@@ -508,7 +523,7 @@ fn valid_etag(etag: &str) -> bool {
     etag.strip_prefix("sha256-").is_some_and(|digest| digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit()))
 }
 
-fn variant_path(root: &Path, id: &str, kind: &str, etag: &str) -> PathBuf {
+pub(crate) fn variant_path(root: &Path, id: &str, kind: &str, etag: &str) -> PathBuf {
     let digest = etag.strip_prefix("sha256-").unwrap_or("invalid");
     root.join(format!("{id}-{kind}-{digest}.data"))
 }
@@ -575,7 +590,7 @@ async fn sweep_orphans(root: &Path, assets: &BTreeMap<String, AssetRecord>) {
     }
 }
 
-fn hex_digest(digest: &[u8]) -> String {
+pub(crate) fn hex_digest(digest: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(digest.len().saturating_mul(2));
     for byte in digest {
@@ -589,7 +604,7 @@ fn etag_header(etag: &str) -> Result<HeaderValue, ApiError> {
     HeaderValue::from_str(&format!("\"{etag}\"")).map_err(ApiError::internal)
 }
 
-fn mime_type(name: &str) -> &'static str {
+pub(crate) fn mime_type(name: &str) -> &'static str {
     match Path::new(name).extension().and_then(|extension| extension.to_str()).map(str::to_ascii_lowercase).as_deref() {
         Some("mp4" | "m4v") => "video/mp4",
         Some("mov") => "video/quicktime",
@@ -603,7 +618,7 @@ fn mime_type(name: &str) -> &'static str {
     }
 }
 
-fn parse_range(value: &str, size: u64) -> Option<(u64, u64)> {
+pub(crate) fn parse_range(value: &str, size: u64) -> Option<(u64, u64)> {
     let value = value.strip_prefix("bytes=")?;
     if value.contains(',') || size == 0 {
         return None;
@@ -705,6 +720,97 @@ mod tests {
 
     async fn request(app: Router, request: Request<Body>) -> Response {
         app.oneshot(request).await.expect("request should reach the router")
+    }
+
+    /// The render queue end to end: the project's media paths are rewritten to the workspace's
+    /// files, the CLI runs the export, the job's status reaches `done`, and the file downloads.
+    #[tokio::test]
+    async fn a_render_job_runs_the_cli_and_serves_its_file() {
+        let directory = tempfile::tempdir().expect("temporary storage");
+        let root = directory.path().to_path_buf();
+        let state = AppState {
+            root: Arc::new(root.clone()),
+            assets: Arc::new(Mutex::new(BTreeMap::new())),
+            uploads: Arc::new(Semaphore::new(MAX_CONCURRENT_UPLOADS)),
+            render: Arc::new(render::RenderState::open_with(root.clone(), Arc::new(Mutex::new(BTreeMap::new())), None).await),
+        };
+        let assets = state.assets.clone();
+        let render = render::RenderState::open_with(root.clone(), assets, Some(fake_cli(&root))).await;
+        let state = AppState { render: Arc::new(render), ..state };
+        let router = app(state);
+        let response = request(
+            router.clone(),
+            Request::builder()
+                .method(Method::PUT)
+                .uri("/api/v1/assets/asset-1/source")
+                .header("x-asset-name", "clip.mp4")
+                .body(Body::from(b"source-bytes".as_slice()))
+                .expect("source upload"),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+
+        let response = request(
+            router.clone(),
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/render")
+                .header(CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&serde_json::json!({
+                        "project": "{\"items\":[{\"path\":\"/files/clip.mp4\"}]}",
+                        "media": {"/files/clip.mp4": "asset-1"},
+                        "settings": {"format": "h264"},
+                        "name": "Episode 01"
+                    }))
+                    .expect("render request JSON"),
+                ))
+                .expect("render submit"),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::ACCEPTED, "the job is queued");
+        let job: render::RenderJob =
+            serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.expect("render submit response")).expect("job JSON");
+
+        // The queued job's project names the stored file, not the browser's virtual path.
+        let project = tokio::fs::read_to_string(root.join("renders").join(&job.id).join("project.fcproj")).await.expect("job project");
+        assert!(project.contains("-source-"), "the media path became the stored data file: {project}");
+        assert!(!project.contains("/files/clip.mp4"), "the browser path is gone: {project}");
+
+        let done = loop {
+            let response = request(router.clone(), Request::builder().uri(format!("/api/v1/render/{}", job.id)).body(Body::empty()).expect("status")).await;
+            let current: render::RenderJob =
+                serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.expect("status response")).expect("job JSON");
+            if current.status.terminal() {
+                break current;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        };
+        assert_eq!(done.status, render::JobStatus::Done, "{done:?}");
+        assert!(done.bytes > 0, "the finished file's size is reported");
+
+        let response = request(router.clone(), Request::builder().uri(format!("/api/v1/render/{}/file", job.id)).body(Body::empty()).expect("download")).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(to_bytes(response.into_body(), usize::MAX).await.expect("file bytes").as_ref(), b"fake-mp4-bytes");
+    }
+
+    /// A shell script standing in for `filmcraft-cli`: `encoders` reports H.264 and H.265, and an
+    /// export writes its output path's file.
+    fn fake_cli(root: &Path) -> PathBuf {
+        let path = root.join("fake-filmcraft-cli");
+        std::fs::write(
+            &path,
+            "#!/bin/sh\n             if [ \"$1\" = \"encoders\" ]; then echo '{\"encoders\":{\"h264\":true,\"hevc\":true},\"hevcHdr\":false}'; exit 0; fi\n             # --project P --data-dir D export OUT --format F --settings S\n             printf 'fake-mp4-bytes' > \"$6\"\n",
+        )
+        .expect("fake CLI script");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mut permissions = std::fs::metadata(&path).expect("fake CLI metadata").permissions();
+            permissions.set_mode(0o755);
+            std::fs::set_permissions(&path, permissions).expect("fake CLI executable");
+        }
+        path
     }
 
     #[tokio::test]

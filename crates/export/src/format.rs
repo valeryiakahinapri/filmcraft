@@ -336,8 +336,9 @@ pub struct ExportSettings {
     #[serde(default = "default_crf")]
     pub crf: f32,
     /// May H.264 be encoded by the system's hardware encoder (VideoToolbox on macOS, NVENC on
-    /// Windows)? Off unless asked for: hardware output depends on the machine, so it is not
-    /// byte-reproducible like the built-in encoder's (`determinism_tests`).
+    /// Windows, WebCodecs in the browser)? Auto by default: the hardware encoder runs where one
+    /// is registered and takes the settings, and the built-in encoder runs everything else. Off
+    /// gives the built-in encoder's byte-reproducible streams (`determinism_tests`).
     #[serde(default)]
     pub hardware_encoding: HardwareEncoding,
     /// Composite the exported frames on the GPU instead of the CPU reference renderer (Export ▸

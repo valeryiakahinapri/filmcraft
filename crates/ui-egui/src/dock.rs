@@ -6,7 +6,7 @@ use egui::{Align2, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 use serde::{Deserialize, Serialize};
 
 use craft_behavior::dock::SplitSize;
-use craft_behavior::dock::{Action, Floating, Node};
+use craft_behavior::dock::{Action, DockEdge, Floating, Node, Target};
 use craft_behavior::flow::Axis;
 
 use crate::icons::{self, Icon};
@@ -943,16 +943,32 @@ fn workspace_root(name: &str) -> Node<PanelKind> {
             ),
             hsplit(Ratio(0.26), tabs(&[Project, MediaBrowser, Libraries, Info, Effects, Markers, History], 0), bottom_editing()),
         ),
-        // Editing (default), Learning, Review — the refine pass: the Effect Controls where
-        // Source was, the Program monitor beside it, and the bin full-height on the right (the
-        // bin's neighbours — the browser, the inspectors, Properties — ride as background tabs
-        // of that column, one click away); the bottom row is the Timeline, and Source is a
-        // menu away.
-        _ => hsplit(
-            Ratio(0.78),
-            vsplit(Ratio(0.57), hsplit(Ratio(0.55), tabs(&[EffectControls, AudioClipMixer, Metadata], 0), tabs(&[Program], 0)), bottom_editing()),
-            tabs(&[Project, MediaBrowser, Libraries, Info, Markers, History, Effects, Properties, EssentialGraphics, Text], 0),
-        ),
+        // Editing (default), Learning, Review — the refine pass: the Source monitor where the
+        // Effect Controls was (the Effects workspace keeps Effect Controls in front), the Program
+        // monitor beside it, and the bin column at the window's end. That column is a dock
+        // column: it folds to a rail of icons — one per tab, a click opens its panel in a flyout
+        // and a second click closes it — and a drag that narrows it past its least usable width
+        // folds it too (`dock_ui`'s fold of a narrow column). Source is a menu away.
+        _ => {
+            let mut layout = Layout::new(
+                Some(hsplit(
+                    Ratio(0.78),
+                    vsplit(
+                        Ratio(0.57),
+                        hsplit(Ratio(0.55), tabs(&[Source, EffectControls, AudioClipMixer, Metadata], 0), tabs(&[Program], 0)),
+                        bottom_editing(),
+                    ),
+                    tabs(&[Project, MediaBrowser, Libraries, Info, Markers, History, Effects, Properties, EssentialGraphics, Text], 0),
+                )),
+                Vec::new(),
+            );
+            // The bin group becomes the window's end dock column: it folds to a rail of icons (one
+            // per tab; a click opens the panel in a flyout, a second click closes it), and a drag
+            // that narrows it past its least usable width folds it too (`dock_ui`).
+            let _ = layout.apply(Action::move_group(Project, Target::new_dock(DockEdge::End)));
+            let _ = layout.apply(Action::resize_column(Project, 340.0));
+            layout.root.unwrap_or_else(|| tabs(&[Project], 0))
+        }
     }
 }
 

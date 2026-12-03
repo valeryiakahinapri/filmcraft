@@ -72,7 +72,7 @@ use rayon::prelude::*;
 use crate::audio_out::AudioOut;
 use crate::mxf_out::{MxfMux, MxfSetup};
 use crate::pipeline::Pipeline;
-use crate::settings::{AudioCodec, BitrateMode, HardwareEncoding};
+use crate::settings::{AudioCodec, BitrateMode};
 use crate::{
     AudioEncoder, ColorSignal, EncodedPacket, EncoderFactory, EncoderFrame, ExportError, ExportSettings, Format, H264Pass, Out, PrepareAhead, Progress, Report,
     Result, Stage, VideoEncoder, audio_factories, export_range, frame_span, note_stage, take_hw_encode_decline, timed, video_factories,
@@ -224,13 +224,9 @@ fn software_fallback(settings: &ExportSettings, venc: &dyn VideoEncoder, decline
         return None;
     }
     let format = settings.video_format();
-    match declined {
-        Some(why) => Some(format!("hardware encoding declined ({why}); the software {} encoder ran", format.label())),
-        None if format == Format::H264 && settings.hardware_encoding == HardwareEncoding::Auto => {
-            Some("hardware encoding is Auto, but no hardware H.264 encoder is available here; the software encoder ran".into())
-        }
-        None => None,
-    }
+    // Auto is the default, so a machine without a hardware encoder is the ordinary case, not
+    // something to warn about on every export; only a hardware encoder that *declined* is news.
+    declined.map(|why| format!("hardware encoding declined ({why}); the software {} encoder ran", format.label()))
 }
 
 /// Pick the encoder for an export: the first registered factory that takes it, and which hardware
@@ -719,6 +715,7 @@ impl Exporter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::HardwareEncoding;
 
     const MIB: u64 = 1 << 20;
 
@@ -830,9 +827,10 @@ mod tests {
         // the reason belonged to that walk: the next one starts without it
         let (venc, declined) = taken(pick_encoder(&[factory(takes)], Format::H264, 64, 64, FrameRate::FPS_24, &auto));
         assert_eq!(declined, None);
-        // and with no hardware encoder at all (no driver), Auto still says the software encoder ran
+        // and with no hardware encoder at all (no driver), Auto is the default and says nothing:
+        // a machine without one is the ordinary case, not a warning for every export
         let warning = software_fallback(&auto, venc.as_ref(), declined);
-        assert_eq!(warning.as_deref(), Some("hardware encoding is Auto, but no hardware H.264 encoder is available here; the software encoder ran"));
+        assert_eq!(warning, None);
     }
 
     /// A hardware encoder that runs, or an export that asked for none, has nothing to warn about.
@@ -842,9 +840,9 @@ mod tests {
         let (venc, declined) = taken(pick_encoder(&[factory(takes_in_hardware), factory(takes)], Format::H264, 64, 64, FrameRate::FPS_24, &auto));
         assert_eq!(venc.hardware(), Some("NVENC"));
         assert_eq!(software_fallback(&auto, venc.as_ref(), declined), None);
-        // Hardware encoding Off (the default), or Auto on a format no hardware encoder takes
+        // Hardware encoding Off, or Auto on a format no hardware encoder takes
         let (venc, _) = taken(pick_encoder(&[factory(takes)], Format::H264, 64, 64, FrameRate::FPS_24, &auto));
-        let off = ExportSettings { format: Format::H264, ..Default::default() };
+        let off = ExportSettings { format: Format::H264, hardware_encoding: HardwareEncoding::Off, ..Default::default() };
         let prores = ExportSettings { format: Format::ProRes, hardware_encoding: HardwareEncoding::Auto, ..Default::default() };
         assert_eq!(software_fallback(&off, venc.as_ref(), None), None);
         assert_eq!(software_fallback(&prores, venc.as_ref(), None), None);

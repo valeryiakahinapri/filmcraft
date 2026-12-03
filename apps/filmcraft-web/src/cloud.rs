@@ -17,6 +17,21 @@ const MAX_MANIFEST_BYTES: usize = 16 << 20;
 
 thread_local! {
     static BASE_URL: RefCell<String> = const { RefCell::new(String::new()) };
+    /// The virtual paths of the media imported from cloud assets, by asset id: a cloud render
+    /// sends this map with the project, and the service rewrites the paths to its stored files.
+    static MEDIA: RefCell<std::collections::HashMap<String, String>> = RefCell::new(std::collections::HashMap::new());
+}
+
+/// Record that the media at virtual `path` came from cloud asset `id`.
+pub(crate) fn record_media(path: &str, id: &str) {
+    if !path.is_empty() {
+        MEDIA.with(|media| media.borrow_mut().insert(path.to_string(), id.to_string()));
+    }
+}
+
+/// The recorded media map, keeping only the paths the project document names.
+pub(crate) fn media_map_for(project: &str) -> std::collections::BTreeMap<String, String> {
+    MEDIA.with(|media| media.borrow().iter().filter(|(path, _)| project.contains(path.as_str())).map(|(path, id)| (path.clone(), id.clone())).collect())
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -226,6 +241,8 @@ async fn import_asset(id: &str, options: &JsValue) -> Result<JsValue, JsValue> {
         .and_then(Value::as_u64)
         .ok_or_else(|| js_error("cloud source import returned no media item"))?;
     let source_path = imported.get("paths").and_then(Value::as_array).and_then(|paths| paths.first()).and_then(Value::as_str).unwrap_or_default().to_string();
+    // A cloud render needs to find this asset again from the project's media path.
+    record_media(&source_path, id);
 
     let mut proxy_attached = false;
     let mut proxy_path = None;
@@ -341,7 +358,7 @@ async fn fetch(url: &str, init: &web_sys::RequestInit) -> Result<web_sys::Respon
     JsFuture::from(window.fetch_with_str_and_init(url, init)).await?.dyn_into()
 }
 
-fn base_url() -> String {
+pub(crate) fn base_url() -> String {
     BASE_URL.with(|value| {
         let configured = value.borrow();
         if configured.is_empty() { DEFAULT_BASE_URL.to_string() } else { configured.clone() }

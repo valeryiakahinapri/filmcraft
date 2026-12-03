@@ -444,7 +444,6 @@ fn max_threads_is_a_setting_of_the_json_interface() {
 fn a_flush_that_waits_retries_and_keeps_its_packets() {
     use std::cell::Cell;
     struct SlowFlush {
-        frames: Cell<u64>,
         flushed: Cell<bool>,
     }
     impl VideoEncoder for SlowFlush {
@@ -476,7 +475,7 @@ fn a_flush_that_waits_retries_and_keeps_its_packets() {
         if format != Format::H264 || !s.path.contains("slow-flush") {
             return None;
         }
-        Some(Ok(Box::new(SlowFlush { frames: Cell::new(0), flushed: Cell::new(false) }) as Box<dyn VideoEncoder>))
+        Some(Ok(Box::new(SlowFlush { flushed: Cell::new(false) }) as Box<dyn VideoEncoder>))
     }
     register_encoder(slow_flush_factory);
     let s = ExportSettings { format: Format::H264, path: tmp("slow-flush.mp4"), ..Default::default() };

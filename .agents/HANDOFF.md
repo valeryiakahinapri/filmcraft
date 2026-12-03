@@ -6,7 +6,88 @@ worklists. See [agent context](CONTEXT.md) and the
 [WASM/bridge skill](skills/filmcraft-wasm-toolchain/SKILL.md) for durable context and operating
 guidance.
 
-## Published state (this round: browser-native encoding, embedding, storage)
+## This round: the cloud render queue, the foldable bin column, the dark seam
+
+Everything below is on `main`, compiled for wasm32, and gated in a real browser
+(`scripts/gate-round.sh`, headless Chrome with `--webgpu`; the gate's log is in the session
+transcript). Build hash `91ed5fb29c351858`, wasm 53,915,269 B, `.wasm.br` 12,138,733 B,
+deployed to `public/filmcraft`.
+
+1. **Cloud rendering** (`apps/filmcraft-cloud/src/render.rs`, `apps/filmcraft-web/src/cloud_render.rs`):
+   the cloud workspace service now queues renders and runs `filmcraft-cli` on its host, one job at
+   a time. `POST /api/v1/render {project, settings, name, media}` rewrites every media path the
+   browser named to the stored asset file (the media map rides the project), writes the job's
+   project and settings, and spawns `filmcraft-cli --project … --data-dir … export … --format …
+   --settings …`; the job's state (`queued → running → done|failed|cancelled`, bytes, error) is
+   served by `GET /api/v1/render`, `GET /api/v1/render/{id}`, an SSE stream
+   (`…/events`, a `status` event per change plus a heartbeat), and the finished file downloads with
+   `Range`/`ETag` (`…/file`). `POST …/cancel` kills a running job; `DELETE` removes a finished one;
+   a job interrupted by a service restart is marked failed at the next start.
+   `GET /api/v1/capabilities` asks the CLI once (`filmcraft-cli encoders`, new subcommand) which
+   encoders the host has. The browser side is `filmcraft.cloudRender`
+   (`capabilities/submit/submitCurrent/list/get/cancel/remove/download/events`) and a
+   `HostHooks::cloud_render` the export panel uses: **Cloud rendering** (a checkbox beside the
+   queue, only where a host hook exists) sends *Send to Queue* to the cloud instead of the local
+   queue, the queue column lists cloud jobs with Download/Remove, and the format list offers
+   H.265/AV1 exactly when the service's `encoders` says the host has them.
+   **Gate**: capabilities `render:true` with `hevc:true`; an asset uploaded and imported through
+   `cloudWorkspace.importAsset`; `submitCurrent` queued a job that ran the (fake) CLI, reached
+   `done` with 14 bytes, and `GET …/file` returned them; the export panel's `export.cloudRender`
+   element is registered.
+2. **The bin column folds** (`dock.rs`, `dock_ui.rs`): the Editing workspace's bin column is now an
+   End **dock column** (the tab group moved there at construction), so it collapses to a rail of
+   icons — one per tab, a click opens its panel in a flyout, a second click closes it — and the
+   chevron expands it again. A drag that narrows the column past `FOLD_WIDTH` (180 pt) folds it
+   (`fold_narrow_column` turns that resize into `SetIconic`); the column keeps its width for when
+   it expands. The top-left group now shows **Source** first (Effect Controls stays a tab), so the
+   Editing layout differs from the Effects workspace. Panel specs carry `IconSpec::initial` so the
+   rail has an icon per panel. **Gate**: the exported layout contains a `Dock` node and
+   `Source,EffectControls`; a synthetic drag on `dock.columnEdge.Project` folded the column
+   (`iconic:true`), and `SetIconic:false` expanded it.
+3. **The dark seam**: craft-ui's `LineBorder` — the token both the group frame stroke and the
+   splitter's resting line read — is pinned to the app background in the dark themes, so the frame
+   line and the drag seam vanish into the gap (the gap *is* the separator) and only the splitter's
+   hover accent shows. Light keeps its separator tone. A theme test pins the token.
+4. **Hardware encoding is the default** (`HardwareEncoding::Auto`): the browser's WebCodecs
+   encoder, VideoToolbox and NVENC run where registered; the software encoder remains the fallback
+   everywhere. The "no hardware encoder here" warning is gone (Auto is the ordinary case); a
+   hardware encoder that *declines* is still reported once. 175 export tests pass with the new
+   default.
+5. **Hongguo short-drama presets**: `Hongguo Short Drama 1080×1920` (H.264 High, 30 fps, 10 Mbps
+   VBR, 2 s keyframes, AAC-LC 48 kHz 192 kbps, Rec.709, scaled to fill) and `… 720×1280` (6 Mbps,
+   128 kbps), from the platform's published upload guidance (MP4/H.264, 9:16, 25–30 fps, 8–12 Mbps,
+   AAC 48 kHz, no black bars).
+6. **Storage**: eviction now covers the browser's generated `proxies/` too (only `media/` and
+   `cloud-proxies/` were evictable before), and `make_room` asks for 4 MiB past the write so the
+   next write does not hit the same wall.
+7. **Docs**: `web-parity.md` rows 13/17/34 are `cloud` with the implemented queue, the cloud table
+   describes the endpoints, `web.md` gained the *Cloud rendering* section, and `gaps.md` G20 is
+   re-scoped.
+
+### Checks and the sandbox this round
+
+- `cargo test -p filmcraft-export`: 175 passed; `cargo test -p filmcraft-cloud`: 8 passed
+  (including the end-to-end render job with a fake CLI); `cargo clippy` clean for
+  `filmcraft-cloud`, `filmcraft-export --all-targets`, `filmcraft-engine --all-targets`,
+  `filmcraft-cli`, and the web target (`-p filmcraft-web --target wasm32-unknown-unknown`);
+  `cargo fmt --check` clean.
+- The **visual check could not run here**: headless Chrome never presents a WebGPU canvas (an
+  upstream limitation; `agent-browser doctor --webgpu --headed` needs the Vulkan loader, which this
+  container cannot install), so both the browser screenshot and `ui.screenshot` come back empty.
+  The layout, the fold and the cloud queue are verified through the control channel instead; the
+  seam is a token change pinned by a unit test. A human pass on a GPU machine should look at the
+  dark theme's panel gap and the export panel's queue column.
+- Disk is the binding constraint (9.9 GB): the wasm release build is 1.8 GB of artifacts and the
+  native test build does not fit beside it, so the `filmcraft-ui-egui` native tests (including the
+  new theme test) did not run in this sandbox; they compile-check through the wasm build's lib.
+  `target/wasm32-unknown-unknown` and `target/debug` were removed after the build to make room.
+- The dev server must be stopped before a release build (`pkill -f next-server`; it holds ~1.4 GB),
+  and `agent-browser --webgpu` is required for the app to boot at all in this container. Late in
+  the round `/home/z/my-project/node_modules` disappeared from the sandbox, so the gate serves
+  `public/` with a Python static server (`scripts/gate-round.sh`) instead of `next dev`; the app
+  is a static build, so the page is identical.
+
+## Previous round: browser-native encoding, embedding, storage
 
 (Rounds before this one — the v0.21.0 release, the workflow-stage redesign and the 480p proxy
 workflow that fixed the sluggish scrub — are pushed on `origin/main` and documented in their own

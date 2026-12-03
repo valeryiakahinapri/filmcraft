@@ -97,6 +97,9 @@ SUBCOMMANDS
   probe <media> [--image-sequence]
                                 media info as JSON, with MXF / Ogg / BWF details; with
                                 --image-sequence <media> is the first numbered still of a sequence
+  encoders                       the encoders this build can use, as JSON: which formats are
+                                available (a hardware encoder registered for H.265/AV1, the
+                                built-in ones everywhere) and whether H.265 can carry HDR
   bench-decode <media> [--frames N]
   mcp                           MCP server on stdio (headless, or --bridge to the live app)
   help                          this text
@@ -300,6 +303,35 @@ fn register_hardware_decoders() -> filmcraft_platform::Availability {
     filmcraft_platform::register()
 }
 
+/// The encoders this process can use, for a host that renders through the CLI (the cloud
+/// workspace service asks this before it offers H.265): each format's availability through
+/// `filmcraft_export::available`, which is true for the built-in encoders and where a registered
+/// hardware encoder answers for H.265/AV1, plus whether H.265 can carry HDR here.
+fn cli_encoders(a: &Args) {
+    use filmcraft_export::Format;
+    let formats = [
+        ("h264", Format::H264),
+        ("hevc", Format::Hevc),
+        ("av1", Format::Av1),
+        ("prores", Format::ProRes),
+        ("dnxhr", Format::DnxHr),
+        ("apv", Format::Apv),
+        ("mjpeg", Format::Mjpeg),
+    ];
+    let mut encoders = serde_json::Map::new();
+    for (name, format) in formats {
+        encoders.insert(name.to_string(), json!(filmcraft_export::available(format)));
+    }
+    print(
+        a,
+        &json!({
+            "encoders": encoders,
+            "hevcHdr": filmcraft_export::hdr_available(Format::Hevc),
+            "hardwareDecoders": filmcraft_platform::registered(),
+        }),
+    );
+}
+
 /// `path` made absolute against the working directory, as the project stores it. Unlike
 /// `canonicalize`, `std::path::absolute` keeps symlinks and adds no Windows verbatim `\\?\`
 /// prefix (#850). A path it cannot resolve is kept as given.
@@ -347,6 +379,7 @@ async fn cli() {
         "help" | "-h" => out!("{HELP}"),
         "version" => outln!("filmcraft-cli {}", env!("CARGO_PKG_VERSION")),
         "probe" => cli_probe(&a).await,
+        "encoders" => cli_encoders(&a),
         "bench-decode" => cli_bench_decode(&a).await,
         "commands" | "describe" => cli_commands(&a, cmd).await,
         "exec" => cli_exec(&a).await,
