@@ -372,14 +372,17 @@ pub fn panel_menu_area(app: &mut FilmcraftApp, ui: &mut egui::Ui) {
     // its elements are registered in the window that draws them
     let outer = std::mem::replace(&mut app.auto.viewport, viewport);
     let mut close = false;
-    let area = egui::Area::new(id.with("area")).order(egui::Order::Foreground).fixed_pos(pos).show(ui.ctx(), |ui| {
+    // The menu's width cap (a small window takes the menu at its width; a normal window must not
+    // stretch the menu across itself — the rows are short, so the menu keeps a menu's width).
+    let width = (ui.ctx().content_rect().width() - 16.0).min(320.0);
+    // The ≡ button sits at the strip's right end, so the menu must not open past the window's
+    // right edge: a popup anchored there slides left to fit, the way egui's own popups flip.
+    let screen = ui.ctx().content_rect();
+    let popup_pos = egui::pos2(pos.x.min((screen.right() - width - 8.0).max(screen.left() + 4.0)), pos.y);
+    let area = egui::Area::new(id.with("area")).order(egui::Order::Foreground).fixed_pos(popup_pos).show(ui.ctx(), |ui| {
         egui::Frame::popup(ui.style()).show(ui, |ui| {
             let scroll =
                 egui::ScrollArea::vertical().id_salt("panel-menu-scroll").max_height((ui.ctx().content_rect().height() - 16.0).max(0.0)).show(ui, |ui| {
-                    // A small window (a floated panel can be narrower than the menu) takes the menu
-                    // at its width; a normal window must not stretch the menu across itself — the
-                    // rows are short, so the menu keeps a menu's width.
-                    let width = (ui.ctx().content_rect().width() - 16.0).min(320.0);
                     ui.set_min_width(190.0_f32.min(width.max(0.0)));
                     ui.set_max_width(width.max(0.0));
                     // the Timeline's tabs are its open sequences: Close Panel closes the active one and

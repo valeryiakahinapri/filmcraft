@@ -61,12 +61,26 @@ async fn write_now(rel: &str, data: &[u8]) -> Result<(), JsValue> {
         // Out of browser storage: drop the oldest cached media and proxies (never `recovery/`,
         // the unsaved work), then try the write again before giving up on it.
         let freed = make_room(u64::try_from(data.len()).unwrap_or(0)).await;
-        if freed.0 > 0 || freed.1 > 0 {
-            log::info!("OPFS quota: evicted {} cached file(s) ({:.1} MiB) for {rel}", freed.0, freed.1 as f64 / (1024.0 * 1024.0));
-        }
+        notice_eviction(&freed, rel);
         return write_once(rel, data).await;
     }
     r
+}
+
+/// Tell the user the quota eviction removed something they may still want: the write went
+/// through, but a file that a reloaded project would look for is gone, so it must be re-imported
+/// (or re-fetched from the cloud workspace). Quiet when nothing was removed.
+fn notice_eviction(freed: &(u32, u64), rel: &str) {
+    if freed.0 == 0 {
+        return;
+    }
+    log::info!("OPFS quota: evicted {} cached file(s) ({:.1} MiB) for {rel}", freed.0, freed.1 as f64 / (1024.0 * 1024.0));
+    let (files, mib) = (freed.0, freed.1 as f64 / (1024.0 * 1024.0));
+    crate::post(move |app, _| {
+        app.app.status(format!(
+            "Browser storage ran out; removed {files} older cached media file(s) ({mib:.1} MiB) to keep going — re-import anything a reloaded project still needs"
+        ));
+    });
 }
 
 async fn write_once(rel: &str, data: &[u8]) -> Result<(), JsValue> {
@@ -89,30 +103,26 @@ fn is_quota_error(r: &Result<(), JsValue>) -> bool {
 /// imported-media copies, the browser's own generated proxies and cloud proxies (all
 /// re-obtainable), never `recovery/`.
 async fn evictable() -> Vec<(f64, u64, String)> {
-    // (last modified, size, rel path) — oldest first
+    // (last modified, size, rel path)
     let mut out = Vec::new();
     for dir in ["media", "proxies", "cloud-proxies"] {
         for (name, f) in files_in(dir).await {
             out.push((f.last_modified(), f.size() as u64, format!("{dir}/{name}")));
         }
     }
-    out.sort_by(|a, b| a.0.total_cmp(&b.0));
     out
 }
 
-/// Free at least `needed` bytes by removing the oldest cached media and proxies. Files touched
+/// Free at least `needed` bytes by removing the oldest cached media and proxies. Which files go
+/// and when the removal stops is the pure, natively-tested [`crate::storage_rules::evict_plan`]
+/// (oldest first, the write's size plus [`crate::storage_rules::EVICT_HEADROOM`]); files touched
 /// this session are the freshest, so oldest-first keeps the project in use alive. Returns
 /// (files removed, bytes removed).
 pub async fn make_room(needed: u64) -> (u32, u64) {
+    let plan = crate::storage_rules::evict_plan(evictable().await, needed);
     let mut removed = 0u32;
     let mut freed = 0u64;
-    // A little past the write's own size: the browser's quota accounting lags the files, and the
-    // next write should not hit the same wall and evict again right away.
-    let needed = needed.saturating_add(4 << 20);
-    for (_, size, rel) in evictable().await {
-        if freed >= needed {
-            break;
-        }
+    for (rel, size) in plan {
         remove(&rel).await;
         EVICTED.with(|e| {
             e.0.set(e.0.get().saturating_add(1));
@@ -198,9 +208,7 @@ pub async fn store_blob(rel: &str, blob: &web_sys::Blob) -> Result<(), JsValue> 
     let r = store_blob_once(rel, blob).await;
     if is_quota_error(&r) {
         let freed = make_room(blob.size() as u64).await;
-        if freed.0 > 0 || freed.1 > 0 {
-            log::info!("OPFS quota: evicted {} cached file(s) ({:.1} MiB) for {rel}", freed.0, freed.1 as f64 / (1024.0 * 1024.0));
-        }
+        notice_eviction(&freed, rel);
         return store_blob_once(rel, blob).await;
     }
     r

@@ -149,7 +149,7 @@ pub async fn import_files_with(files: Vec<web_sys::File>, auto_proxy: bool) -> V
 /// so re-importing the same file attaches the earlier proxy instead of making another, while a
 /// changed file's stale copies are evicted from OPFS and the file table. The transcode itself is
 /// a stepped job the UI thread pumps between frames; `proxies::poll` attaches it when done.
-async fn auto_proxies(path: &str, file: &web_sys::File, items: &[u64]) {
+pub(crate) async fn auto_proxies(path: &str, file: &web_sys::File, items: &[u64]) {
     if items.is_empty() {
         return;
     }

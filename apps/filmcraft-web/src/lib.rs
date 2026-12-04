@@ -21,6 +21,7 @@
 pub mod api;
 pub mod audio;
 pub mod bridge;
+pub mod clipboard;
 pub mod cloud;
 pub mod cloud_render;
 mod cloud_rules;
@@ -34,6 +35,7 @@ pub mod opfs;
 pub mod recovery;
 pub mod recovery_policy;
 pub mod storage;
+mod storage_rules;
 pub mod webcodecs;
 pub mod webcodecs_encode;
 
@@ -193,6 +195,7 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
 
     api::install()?;
     import::install_drop_handlers()?;
+    clipboard::install()?;
 
     let demo = !in_host_mode && !player_mode && !query_flag("empty");
     let web_options = eframe::WebOptions::default();

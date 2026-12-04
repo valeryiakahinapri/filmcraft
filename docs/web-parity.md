@@ -39,8 +39,8 @@ Statuses: **works** (parity) · **partial** (works with a substitute or limits) 
 | 27 | Captions | works | Pure crate: SRT/VTT/SCC/MCC/EBU STL/TTML, burn-in, export (as download). |
 | 28 | Window management | partial | One canvas; floating panels are in-canvas; no native per-panel OS windows. |
 | 29 | Menu bar | partial | Header hamburger popover (also the non-macOS desktop look); no native macOS menu bar on web. |
-| 30 | Clipboard | partial | Text works. File-list/image paste (Paste media) is missing (`clipboard_media` hook not installed). |
-| 31 | Local storage (OPFS) | works | Quota-aware: `navigator.storage.persist()` at start-up, `estimate()` reported (`filmcraft.storage.info()`), quota errors evict the oldest cached media/proxies (never `recovery/`) and retry, near-full warns once. Sources too large for the quota stream instead of downloading. |
+| 30 | Clipboard | partial | Text works. Media pastes work through the paste event's files (a copied screenshot or file-manager files run `edit.pasteMedia`: placed on the Timeline when it has focus, imported into the shown bin); the menu's Paste item still only sees clips copied in FilmCraft, because a browser page cannot read the clipboard without a gesture or permission. |
+| 31 | Local storage (OPFS) | works | Quota-aware: `navigator.storage.persist()` at start-up, `estimate()` reported and re-checked after big media writes (`filmcraft.storage.info()`), quota errors evict the oldest cached media/proxies (never `recovery/`) on a natively-tested plan (write + 4 MiB headroom, oldest first) and retry, evictions say so on the status bar, near-full warns once. Sources too large for the quota stream instead of downloading. |
 | 32 | Keyboard shortcuts | works | The same engine registry; no native macOS menu shortcut display. |
 | 33 | Control channel for agents | partial | `window.filmcraft` JS API + the headless `FilmCraftBridge` (same command registry). No TCP/stdio/MCP, no exit codes. |
 | 34 | Headless CLI | cloud | No path-based CLI, MCP server, or stdout JSON stream in the browser. The bridge mirrors its commands; the cloud render queue runs the real CLI on the cloud host. |

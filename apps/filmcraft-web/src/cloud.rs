@@ -303,6 +303,9 @@ async fn cache_proxy_for_source(id: &str, expected_source_etag: Option<&str>) ->
         return Err(js_error("cloud proxy size did not match its asset metadata"));
     }
     crate::opfs::store_blob(&format!("cloud-proxies/{name}"), &blob).await?;
+    // The proxy copy moved the quota needle: warn now if the quota is nearly full, not at the
+    // next reload (the start-up check already ran).
+    crate::storage::warn_if_near_full().await;
     let file = crate::opfs::files_in("cloud-proxies")
         .await
         .into_iter()

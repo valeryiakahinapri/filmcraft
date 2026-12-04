@@ -679,7 +679,8 @@ mod workspace_compat {
 /// The frame tree and floating groups FilmCraft wrote before its workspaces were craft-ui
 /// [`Workspace`]s.
 mod legacy {
-    use super::{Axis, Floating, Layout, Node, PanelKind, SplitSize, array_of, rect_of};
+    use super::{Axis, DockEdge, Floating, Layout, Node, PanelKind, SplitSize, array_of, rect_of};
+    use craft_behavior::dock::{Column, Group as TabGroup};
     use serde::{Deserialize, Serialize};
 
     const MAX_DEPTH: usize = 32;
@@ -749,8 +750,49 @@ mod legacy {
                 a: Box::new(tree(first, depth + 1)?),
                 b: Box::new(tree(second, depth + 1)?),
             },
+            Node::Dock { side, columns, .. } => dock(*side, columns, depth)?,
             _ => return None,
         })
+    }
+
+    /// A dock column's groups as the old tree: stacked top-to-bottom, each group's preferred
+    /// height kept as the fixed first share where it has one, equal shares otherwise. The
+    /// column's folded state has no old form — its groups still all appear, as tabs.
+    fn column(column: &Column<PanelKind>, depth: usize) -> Option<Tree> {
+        stack(&column.groups, depth)
+    }
+
+    fn stack(groups: &[TabGroup<PanelKind>], depth: usize) -> Option<Tree> {
+        let Some((first, rest)) = groups.split_first() else {
+            return Some(Tree::Tabs { panels: Vec::new(), active: 0 });
+        };
+        let tabs = Tree::Tabs { panels: first.panels.clone(), active: first.active };
+        if rest.is_empty() || depth > MAX_DEPTH {
+            return Some(tabs);
+        }
+        let share = first.height.filter(|height| height.is_finite() && *height > 0.0).map(Size::FixedA).unwrap_or(Size::Ratio(1.0 / groups.len() as f32));
+        Some(Tree::Split { vertical: true, size: share, a: Box::new(tabs), b: Box::new(stack(rest, depth + 1)?) })
+    }
+
+    /// A dock's columns as the old tree: nested horizontal splits in left-to-right order — the
+    /// columns run from the window edge inward, so an End dock's edge column is the outermost
+    /// second child, exactly where it sits in the layout the current format shows.
+    fn dock(side: DockEdge, columns: &[Column<PanelKind>], depth: usize) -> Option<Tree> {
+        // The columns run from the window edge inward: an End dock's edge column is the
+        // rightmost, so left-to-right reverses them.
+        let mut left_to_right: Vec<&Column<PanelKind>> = columns.iter().collect();
+        if matches!(side, DockEdge::End) {
+            left_to_right.reverse();
+        }
+        let mut out: Option<Tree> = None;
+        for inner in left_to_right {
+            let next = column(inner, depth + 1)?;
+            out = Some(match out {
+                None => next,
+                Some(first) => Tree::Split { vertical: false, size: Size::Ratio(0.5), a: Box::new(first), b: Box::new(next) },
+            });
+        }
+        Some(out.unwrap_or(Tree::Tabs { panels: Vec::new(), active: 0 }))
     }
 
     /// `layout` as the `layout` and `floating` fields earlier versions read; `None` when a

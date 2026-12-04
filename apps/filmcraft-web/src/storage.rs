@@ -15,7 +15,7 @@
 //!   full-resolution media is why cloud sources can *stream* ([`crate::fs::register_url`])
 //!   instead of downloading first.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
 
@@ -24,6 +24,8 @@ thread_local! {
     static ESTIMATE: Cell<(u64, u64)> = const { Cell::new((0, 0)) };
     /// Whether the near-full warning was shown (once per session).
     static WARNED: Cell<bool> = const { Cell::new(false) };
+    /// The status surface `init` was handed, so later checks can warn through it too.
+    static TOAST: RefCell<Option<Box<dyn Fn(String)>>> = const { RefCell::new(None) };
 }
 
 fn storage_manager() -> Option<web_sys::StorageManager> {
@@ -85,15 +87,36 @@ pub fn info() -> serde_json::Value {
 }
 
 /// Start-up: ask to persist, take the first estimate, and warn when the quota is nearly full.
-/// `toast` carries the warning into the app's status surface.
+/// `toast` carries the warning into the app's status surface and is kept for the later checks
+/// ([`warn_if_near_full`]).
 pub async fn init(toast: impl Fn(String) + 'static) {
+    TOAST.with(|t| *t.borrow_mut() = Some(Box::new(toast)));
     let persisted = persist().await.unwrap_or(false);
     crate::set_info("storagePersisted", serde_json::json!(persisted));
     let (usage, quota) = refresh_estimate().await;
     if let Some(msg) = near_full_warning(usage, quota) {
-        toast(msg);
+        warn(msg);
     }
     crate::set_info("storage", info());
+}
+
+/// Show `msg` on the status surface `init` was handed (no-op before `init` ran).
+fn warn(msg: String) {
+    TOAST.with(|t| {
+        if let Some(toast) = t.borrow().as_ref() {
+            toast(msg);
+        }
+    });
+}
+
+/// Re-check the quota after a write that moves the needle — a prefetched cloud source or a kept
+/// import copy can take the quota from roomy to nearly full without a reload ever seeing it.
+/// Warns once, through the same surface as the start-up check.
+pub async fn warn_if_near_full() {
+    let (usage, quota) = refresh_estimate().await;
+    if let Some(msg) = near_full_warning(usage, quota) {
+        warn(msg);
+    }
 }
 
 /// Refresh the estimate and return the snapshot (the `filmcraft.storage.info()` call).

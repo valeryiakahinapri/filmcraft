@@ -363,13 +363,18 @@ OPFS, and treats the browser's quota as a fact it must survive:
 
 - `navigator.storage.persist()` is requested at start-up, so the data is not evicted wholesale
   under pressure and FilmCraft does the evicting itself.
-- `navigator.storage.estimate()` is read at start-up and on demand: `filmcraft.storage.info()`
-  (and `filmcraft.info().storage`) report usage, quota and what eviction has dropped; a quota
-  more than 90% full warns the user once — older cached media will be removed to keep going.
+- `navigator.storage.estimate()` is read at start-up, after a big media write (a kept import
+  copy, a prefetched cloud source or a cached cloud proxy) and on demand:
+  `filmcraft.storage.info()` (and `filmcraft.info().storage`) report usage, quota and what
+  eviction has dropped; a quota more than 90% full warns the user once — older cached media will
+  be removed to keep going.
 - A write that hits `QuotaExceededError` evicts the oldest cached media and proxies (never the
   unsaved-work `recovery/` directory; files touched this session are the freshest, so the
-  project in use survives) and retries once. A copy that still fails logs and skips — the app
-  keeps running.
+  project in use survives) and retries once. Which files go and when the removal stops is a
+  pure plan (`storage_rules.rs`) — the write's size plus 4 MiB headroom, oldest first — tested
+  natively in `apps/filmcraft-web/tests/it/storage_rules.rs`. A copy that still fails logs and
+  skips — the app keeps running — and an eviction that removed something says so on the status
+  bar, because a reloaded project must re-import (or re-fetch from the cloud) what it dropped.
 - `filmcraft.storage.evict()` drops every cached media and proxy copy on demand.
 
 Cloud-backed sources pick their strategy accordingly (see the cloud section): proxies always

@@ -117,6 +117,9 @@ pub fn keep_media(path: &str, file: &web_sys::File) {
         if let Err(e) = opfs::store_blob(&format!("media/{name}"), &blob).await {
             log::warn!("keeping {name} in OPFS: {e:?}");
         }
+        // The copy moved the quota needle: a nearly-full quota warns now, not at the next
+        // reload (the start-up check already ran).
+        crate::storage::warn_if_near_full().await;
     });
 }
 
