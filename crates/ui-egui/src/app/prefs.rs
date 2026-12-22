@@ -174,6 +174,13 @@ impl FilmcraftApp {
                 self.workspace_restored = true;
                 self.set_workspace(&w);
                 self.restore_remembered_layout(&w);
+                // the mode it closed in comes back too; anything else (a file an older release
+                // wrote, or a value this build does not know) leaves the default Edit
+                match self.workspaces.last_mode.as_deref() {
+                    Some("Import") => self.ui.mode = state::Mode::Import,
+                    Some("Export") => self.ui.mode = state::Mode::Export,
+                    _ => {}
+                }
             } else if self.workspaces.last.is_none() {
                 self.workspace_restored = true;
             }

@@ -115,6 +115,11 @@ impl eframe::App for WebApp {
         for f in actions {
             f(self, ctx);
         }
+        // Audio first: the worklet drains in real time, so it must be topped up before the
+        // frame pump and the export pump spend this pass's time on the single UI thread.
+        if let Some(a) = &self.audio {
+            a.pump();
+        }
         self.app.logic_inner(ctx);
         // Exports and proxy transcodes advance between frames (no threads). While a scrub drag
         // is live they step nothing at all — the whole pass goes to input, the frames on screen

@@ -82,8 +82,8 @@ fn timeline_has_a_tab_per_open_sequence() {
     let a = d.v1(0);
     d.exec("timeline.select", json!({"clips": [a.id.0]}));
     let nested = d.exec("clip.nest", json!({"name": "Inner"}))["sequence"].as_u64().unwrap();
-    assert!(d.has(&format!("timeline.tab.{main}")));
-    assert!(!d.has(&format!("timeline.tab.{nested}")), "not opened until asked");
+    // one open sequence needs no switcher: its name is the panel's own tab
+    assert!(!d.has(&format!("timeline.tab.{main}")) && !d.has(&format!("timeline.tab.{nested}")), "no switcher with a single sequence");
     // double-clicking the nested clip opens it in a second tab
     let clip = {
         let q = d.app().session.active_sequence().unwrap();
@@ -99,7 +99,9 @@ fn timeline_has_a_tab_per_open_sequence() {
     d.click(&format!("timeline.tab.{main}.close"));
     assert_eq!(d.app().session.state.active_sequence.map(|i| i.0), Some(nested));
     assert!(!d.has(&format!("timeline.tab.{main}")));
-    d.click(&format!("timeline.tab.{nested}.close"));
+    // the last open sequence's tab is gone with the switcher: it closes by command
+    d.exec("sequence.close", json!({"item": nested}));
+    d.frames(3);
     assert_eq!(d.app().session.state.active_sequence, None);
     assert!(d.has_timeline(), "closing the last sequence keeps the Timeline panel");
     assert!(d.has("panel.tab.Timeline"));
@@ -110,5 +112,5 @@ fn timeline_has_a_tab_per_open_sequence() {
     d.exec("sequence.open", json!({"item": main}));
     d.frames(3);
     assert!(d.has_timeline());
-    assert!(d.has(&format!("timeline.tab.{main}")));
+    assert!(!d.has(&format!("timeline.tab.{main}")), "a single reopened sequence is the panel's own tab");
 }

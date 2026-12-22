@@ -82,22 +82,26 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
         crate::menus::menu_popover(app, &mut mu);
         x = spot.max.x + 12.0;
     }
-    // Workflow stages (26 pt icon buttons; active = primary icon with a 2 pt underline, the
+    // Workflow stages (30 pt icon buttons; active = primary icon with a 2 pt underline, the
     // language the text tabs used). The Import stage's entry is left out when its flag is off —
     // an embedded app's users never construct a project inside it.
+    let mut hovered_stage: Option<&Stage> = None;
+    let mut hovered_rect = Rect::NOTHING;
     for st in &STAGES {
         if st.id == "import" && !app.ui.show_import_stage {
             continue;
         }
-        let r = Rect::from_center_size(pos2(x + 13.0, rect.center().y), vec2(26.0, 26.0));
+        let r = Rect::from_center_size(pos2(x + 15.0, rect.center().y), vec2(30.0, 30.0));
         let resp = ui.interact(r, egui::Id::unique(("header.stage", st.id)), Sense::click()).on_hover_text(crate::i18n::t(st.label));
         app.auto.add(&format!("header.stage.{}", st.id), r, st.label);
         let active = st.is_active(app);
         if resp.hovered() {
+            hovered_stage = Some(st);
+            hovered_rect = r;
             p.rect_filled(r, 4.0, t.hover);
         }
         let col = if active || resp.hovered() { t.tab_text_active } else { t.tab_text };
-        icons::paint(&p, r.shrink(5.0), st.icon, col);
+        icons::paint(&p, r.shrink(4.0), st.icon, col);
         if active {
             p.line_segment([pos2(r.min.x + 3.0, r.max.y + 2.0), pos2(r.max.x - 3.0, r.max.y + 2.0)], Stroke::new(2.0, t.tab_text_active));
         }
@@ -112,9 +116,20 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
                 app.set_workspace(w);
             }
         }
-        x = r.max.x + 6.0;
+        x = r.max.x + 7.0;
     }
-    let left_end = x - 6.0;
+    let left_end = x - 7.0;
+    // The hovered stage's name appears under the bar the same frame the hover tint does — no
+    // waiting out the tooltip's delay (the tooltip still arrives beside the cursor). The panel
+    // cards below are drawn after the header in the same pass, so the label rides the Tooltip
+    // band, as the drag ghost does, above them and below the menus; it is centred under the
+    // stage but never past either end of the header, and clipped to the band it occupies.
+    if let Some(st) = hovered_stage {
+        let hint = p.clone().with_layer_id(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("header-stage-hint")));
+        let galley = hint.layout_no_wrap(crate::i18n::t(st.label).to_owned(), Tokens::ui(11.0), t.text);
+        let left = (hovered_rect.center().x - galley.size().x / 2.0).max(rect.min.x).min((rect.max.x - galley.size().x).max(rect.min.x));
+        hint.with_clip_rect(rect.expand2(vec2(0.0, 40.0))).galley(pos2(left, rect.max.y + 3.0), galley, t.text);
+    }
     // Document title, centred
     let title = if app.session.is_dirty() { tlf!("{name} - Edited", name = app.session.project.name) } else { app.session.project.name.clone() };
     // Right cluster: icons at ~38 pt pitch.
@@ -143,8 +158,16 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
     if btn(ui, Icon::Bell, "notifications", tl!("Progress"), app).clicked() {
         app.set_mode(Mode::Export);
     }
+    // Workspaces: the Window ▸ Workspaces list from the header itself — every workspace, then the
+    // layout commands — in the house menu style, as the hamburger's menus read.
+    let workspaces = btn(ui, Icon::Workspaces, "workspaces", tl!("Workspaces"), app);
+    egui::Popup::menu(&workspaces).width(240.0).style(crate::theme::menu_style).show(|ui| {
+        crate::theme::menu_style(ui.style_mut());
+        ui.set_min_width(240.0);
+        crate::panels::workspaces::menu_items(app, ui);
+    });
     // Quick Export: a popup with File Name & Location, a preset list and Export (Premiere 26)
-    let qx = rect.max.x - 14.0 - 4.0 * 38.0; // the fifth button from the right
+    let qx = rect.max.x - 14.0 - 5.0 * 38.0; // the sixth button from the right
     if btn(ui, Icon::Export, "quickExport", tl!("Quick Export"), app).clicked() {
         app.ui.export.quick_open = !app.ui.export.quick_open;
         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("quick-export-toggled"), true));

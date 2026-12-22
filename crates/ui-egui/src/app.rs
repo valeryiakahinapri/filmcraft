@@ -276,6 +276,18 @@ impl FilmcraftApp {
         }
     }
 
+    /// The frame pump's budget when the audio lead is short: sound comes first, so the picture
+    /// gets the pump's one-job floor and no more. `None` when the lead is healthy, playback is
+    /// stopped, or the platform cannot say.
+    fn audio_lead_short(&self) -> Option<std::time::Duration> {
+        if !self.playback.playing {
+            return None;
+        }
+        let lead = self.audio.as_ref()?.lead_s()?;
+        // one mix block is the smallest unit the platform can top up in a pass
+        (lead < 0.05).then(|| std::time::Duration::ZERO)
+    }
+
     /// Background queues and idempotent deadlines that are safe on every logic call.
     fn logic_background(&mut self, ctx: &egui::Context, now: f64) {
         self.frames.set_context(ctx);
@@ -285,7 +297,8 @@ impl FilmcraftApp {
         let web_scrubbing = cfg!(target_arch = "wasm32") && self.scrubbing();
         // while the drag is live, background work (thumbnails) waits: the budget goes to the
         // frames on screen, and the release pass drains what queued up
-        self.frames.pump(frame_pump_budget(self.playback.playing, web_scrubbing), web_scrubbing);
+        let budget = self.audio_lead_short().unwrap_or_else(|| frame_pump_budget(self.playback.playing, web_scrubbing));
+        self.frames.pump(budget, web_scrubbing);
         self.session.poll_persistence();
         panels::trim_monitor::advance_at(self, now);
         if self.session.trim_play.active() {

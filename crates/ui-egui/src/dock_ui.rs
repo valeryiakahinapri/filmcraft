@@ -102,7 +102,8 @@ const PANEL_COMMANDS: [&str; 9] = [
 ];
 
 /// The panels' specs the dock area reads: each panel's tab title and the kind of OS window it
-/// floats in. While no sequence is open the Timeline's tab says so.
+/// floats in. The Timeline's tab is the active sequence's name — the panel is that sequence's
+/// document, as Premiere's sequence tabs are — or the plain "Timeline" with none open.
 #[derive(Clone, Debug, Default, PartialEq, craft_ui::contract::PlainData)]
 pub(crate) struct FilmSpecs {
     timeline_title: Option<String>,
@@ -416,7 +417,7 @@ impl FilmcraftApp {
                 .collect(),
             active: self.session.state.active_sequence.map(|id| id.0),
         };
-        let timeline_title = seqs.open.is_empty().then(|| seqs.label());
+        let timeline_title = seqs.active_name();
         if self.dock_specs.timeline_title != timeline_title {
             self.dock_specs.edit(|specs| specs.timeline_title = timeline_title);
         }
@@ -784,14 +785,15 @@ impl DockPanels<PanelKind> for FilmPanels<'_> {
         ui.allocate_rect(rect, Sense::hover());
     }
 
-    /// The Timeline's sequence tabs while the Timeline is shown; the group's own tabs follow
-    /// them. The sequence tabs take at most two thirds of the room, so the group's own tabs
-    /// keep some; past that they scroll into their » list. The ≡ panel menu button is not
+    /// The Timeline's sequence tabs while the Timeline is shown — from two open sequences on:
+    /// a single one's name is the panel's own tab, so it needs no switcher. The group's own tabs
+    /// follow them. The sequence tabs take at most two thirds of the room, so the group's own
+    /// tabs keep some; past that they scroll into their » list. The ≡ panel menu button is not
     /// here — v0.21.0 lays the host's header items out before the tab strip, at the strip's
     /// left — it draws in [`FilmPanels::menu_button`] at the strip's right end instead.
     fn group_header(&mut self, panels: &[PanelKind], active: usize, ui: &mut egui::Ui, _cx: &mut BodyCx<'_>) {
         let Some(active) = panels.get(active).copied() else { return };
-        let sequences = active == PanelKind::Timeline && !self.seqs.open.is_empty();
+        let sequences = active == PanelKind::Timeline && self.seqs.open.len() > 1;
         // A sizing pass only measures the header: its widgets and their elements are the shown pass's.
         if ui.is_sizing_pass() {
             return;

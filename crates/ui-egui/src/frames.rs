@@ -171,6 +171,10 @@ struct Shared {
     /// frames: compositing, CPU effects. Frames cannot be ready sooner than this after they are
     /// started, and the workers can finish at most `workers / cost` of them per second.
     render_cost: Mutex<f64>,
+    /// Running estimate (s) of what a frame on screen costs, source time included, from every
+    /// non-background job (`render_cost` leaves the source out and counts playback prefetch
+    /// only). The monitor picks its scrub resolution and request rate from this.
+    scrub_cost: Mutex<f64>,
     workers: usize,
     /// Always-on counters for `perf.stats`.
     stats: Mutex<FrameStats>,
@@ -641,6 +645,7 @@ impl FrameServer {
             profiling: AtomicBool::new(false),
             records: Mutex::new(Vec::new()),
             render_cost: Mutex::new(0.0),
+            scrub_cost: Mutex::new(0.0),
             workers: workers.max(1),
             stats: Mutex::new(FrameStats::default()),
             raw16: AtomicBool::new(false),
@@ -664,6 +669,11 @@ impl FrameServer {
 
     /// The default number of frame workers for this machine.
     pub fn default_workers() -> usize {
+        // wasm has no worker threads: the pump runs jobs on the UI thread, so the playback plan
+        // must assume one worker (three made it stride frames that nothing else would render).
+        if cfg!(target_arch = "wasm32") {
+            return 1;
+        }
         std::thread::available_parallelism().map(|n| n.get().clamp(2, 6)).unwrap_or(3)
     }
 
@@ -976,6 +986,11 @@ impl FrameServer {
     }
 
     /// The current per-frame render cost estimate (s), see [`playback_plan`].
+    /// What a frame on screen costs, source time included, in seconds (0 before the first job).
+    pub fn scrub_cost(&self) -> f64 {
+        *self.shared.scrub_cost.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     pub fn render_cost(&self) -> f64 {
         *self.shared.render_cost.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -1280,6 +1295,15 @@ fn run_job(sh: &Shared, job: &Job, pool: &Arc<MediaPool>, services: &Arc<dyn Ser
         let mut c = sh.render_cost.lock().unwrap_or_else(PoisonError::into_inner);
         if !cancelled || cost > *c {
             *c = if *c == 0.0 { cost } else { *c * 0.8 + cost * 0.2 };
+        }
+    }
+    if !background_work(job.prio, job.key.target) {
+        // The whole job, source time included: this is what a frame on screen costs the UI
+        // thread, so the scrub ladder reacts to slow sources as well as slow effects.
+        let cost = started.elapsed().as_secs_f64();
+        let mut c = sh.scrub_cost.lock().unwrap_or_else(PoisonError::into_inner);
+        if !cancelled || cost > *c {
+            *c = if *c == 0.0 { cost } else { *c * 0.7 + cost * 0.3 };
         }
     }
     {

@@ -6,15 +6,22 @@ impl FilmcraftApp {
     }
 
     /// Keep the layout in use as the one to reopen with (`workspaces.json` ▸ `last`), so panel
-    /// changes made without Save Changes to this Workspace survive a restart (#2421). Called when
-    /// the app closes; a layout that does not validate, or is already remembered, writes nothing.
+    /// changes made without Save Changes to this Workspace survive a restart (#2421), and the
+    /// mode in use as the one to reopen in (`lastMode`). Called when the app closes; a layout
+    /// that does not validate, or is already remembered with the same mode, writes nothing.
     pub fn remember_layout(&mut self) {
         // closed before the first frame brought the workspace back: `ui` still holds the defaults
         if !self.workspace_restored {
             return;
         }
         let Ok(last) = dock::SavedWorkspace::new(&self.ui.workspace, &self.ui.dock) else { return };
-        if self.workspaces.last.as_ref() == Some(&last) && self.workspaces.current == self.ui.workspace {
+        // the mode is a plain word in the file, as the workspaces' own names are
+        let mode = match self.ui.mode {
+            crate::state::Mode::Import => "Import",
+            crate::state::Mode::Edit => "Edit",
+            crate::state::Mode::Export => "Export",
+        };
+        if self.workspaces.last.as_ref() == Some(&last) && self.workspaces.current == self.ui.workspace && self.workspaces.last_mode.as_deref() == Some(mode) {
             return;
         }
         let mut next = self.workspaces.clone();
@@ -22,6 +29,7 @@ impl FilmcraftApp {
         // switched would otherwise not know which workspace the layout belongs to
         next.current = self.ui.workspace.clone();
         next.last = Some(last);
+        next.last_mode = Some(mode.to_string());
         if let Err(e) = self.set_workspaces(next) {
             log::warn!("{e}");
         }

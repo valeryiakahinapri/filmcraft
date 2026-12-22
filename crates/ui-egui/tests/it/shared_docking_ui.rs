@@ -754,10 +754,21 @@ fn demo_harness() -> Harness<'static, FilmcraftApp> {
     h
 }
 
+/// The demo harness with a second sequence open: a single open sequence is the panel's own tab
+/// (no switcher), so a sequence tab needs two.
+fn sequence_tabs_harness() -> Harness<'static, FilmcraftApp> {
+    let mut h = demo_harness();
+    h.state_mut().session.execute("file.newSequence", json!({"name": "Second"})).expect("new sequence");
+    for _ in 0..4 {
+        step(&mut h);
+    }
+    h
+}
+
 /// Clicking the Timeline's active sequence tab, in its group header, focuses the Timeline.
 #[test]
 fn clicking_the_active_sequence_tab_focuses_the_timeline() {
-    let mut h = demo_harness();
+    let mut h = sequence_tabs_harness();
     click(&mut h, "panel.tab.Project");
     assert_eq!(h.state().ui.focused, PanelKind::Project);
     let active = h.state().session.state.active_sequence.unwrap().0;
@@ -781,7 +792,7 @@ fn tab_into(h: &mut Harness<'_, FilmcraftApp>, panel: PanelKind, anchor: PanelKi
 /// sequence tab) brings Program to the front, as in Premiere; the focus stays on the Timeline.
 #[test]
 fn clicking_the_timeline_brings_the_program_monitor_to_the_front() {
-    let mut h = demo_harness();
+    let mut h = sequence_tabs_harness();
     tab_into(&mut h, PanelKind::Properties, PanelKind::Program);
     assert!(!h.state().ui.dock.is_visible(PanelKind::Program));
     click(&mut h, "panel.tab.Project");

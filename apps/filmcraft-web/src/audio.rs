@@ -15,10 +15,26 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 
-/// Seconds of audio kept queued ahead of the worklet.
-const AHEAD_S: f64 = 0.25;
-/// Frames per posted block.
-const BLOCK: usize = 2048;
+/// Seconds of audio kept queued ahead of the worklet when playback starts. The lead adapts: it
+/// steps up when the worklet starves (the UI thread was late) and back down after a long clean
+/// run, so a slow machine keeps its sound and a fast one keeps its low latency.
+const LEAD_MIN_S: f64 = 0.35;
+/// The most audio ever queued ahead: beyond this, a fader or mute drag is heard too late.
+const LEAD_MAX_S: f64 = 1.0;
+/// The lead ladder, ascending.
+const LEAD_STEPS: [f64; 4] = [0.35, 0.5, 0.75, 1.0];
+/// Underruns inside this window that step the lead up one rung.
+const STEP_UP_UNDERRUNS: u32 = 2;
+const STEP_UP_WINDOW_S: f64 = 1.0;
+/// At most one step up per this many seconds, so a burst does not jump straight to the cap.
+const STEP_UP_COOLDOWN_S: f64 = 1.0;
+/// A clean run this long steps the lead back down one rung.
+const STEP_DOWN_AFTER_S: f64 = 20.0;
+/// Frames per posted block. 1024 keeps the mix work per pass near one block at 60 Hz.
+const BLOCK: usize = 1024;
+
+// The ladder's last rung is the cap, so the two cannot drift apart.
+const _: () = assert!(LEAD_STEPS[LEAD_STEPS.len() - 1] == LEAD_MAX_S);
 
 struct State {
     ctx: web_sys::AudioContext,
@@ -31,6 +47,15 @@ struct State {
     played: u64,
     played_at: f64,
     reported: bool,
+    /// Frames the worklet could not fill (its `starved` counter, cumulative per generation).
+    starved: u64,
+    /// The lead in use, in seconds (see [`LEAD_MIN_S`]).
+    lead: f64,
+    /// Underruns seen in the current step-up window, and when that window started.
+    window_start: f64,
+    window_underruns: u32,
+    /// When the lead last changed, for the step-up cooldown and the clean-run step-down.
+    last_change: f64,
 }
 
 /// Shared handle: one is the app's [`AudioOut`], one is pumped by the host every frame.
@@ -52,6 +77,11 @@ impl Handle {
             played: 0,
             played_at: 0.0,
             reported: false,
+            starved: 0,
+            lead: LEAD_MIN_S,
+            window_start: ctx.current_time(),
+            window_underruns: 0,
+            last_change: ctx.current_time(),
         })));
         let weak = Rc::downgrade(&h.0);
         wasm_bindgen_futures::spawn_local(async move {
@@ -79,6 +109,13 @@ impl Handle {
                             s.played = num("played") as u64;
                             s.played_at = num("time");
                             s.reported = true;
+                            let starved = num("starved") as u64;
+                            // the worklet's counter is cumulative for this generation
+                            if starved > s.starved {
+                                s.starved = starved;
+                                Self::note_underrun(&mut s);
+                                crate::set_info("audioUnderruns", serde_json::json!(starved));
+                            }
                         }
                     });
                     if let Ok(port) = node.port() {
@@ -135,7 +172,7 @@ impl Handle {
         if s.fill.is_none() {
             return;
         }
-        let target = (AHEAD_S * s.ctx.sample_rate() as f64) as u64;
+        let target = (s.lead * s.ctx.sample_rate() as f64) as u64;
         let mut guard = 0;
         while s.queued.saturating_sub(Self::estimate(&s)) < target && guard < 16 {
             guard += 1;
@@ -151,13 +188,57 @@ impl Handle {
             Self::post(&node, &msg, Some(&arr.buffer()));
             s.queued += BLOCK as u64;
         }
+        // A healthy queue (never near empty) for a long run earns the lead back down.
+        if s.queued.saturating_sub(Self::estimate(&s)) >= (s.lead * s.ctx.sample_rate() as f64 * 0.6) as u64 {
+            Self::note_clean(&mut s);
+        }
+    }
+
+    /// Frames the worklet could not fill, since playback started (the underrun counter).
+    pub fn underruns(&self) -> u64 {
+        self.0.borrow().starved
+    }
+
+
+    /// The worklet starved: count it, and step the lead up when it keeps happening.
+    fn note_underrun(s: &mut State) {
+        let now = s.ctx.current_time();
+        if now - s.window_start > STEP_UP_WINDOW_S {
+            s.window_start = now;
+            s.window_underruns = 0;
+        }
+        s.window_underruns = s.window_underruns.saturating_add(1);
+        if s.window_underruns >= STEP_UP_UNDERRUNS
+            && now - s.last_change >= STEP_UP_COOLDOWN_S
+            && let Some(next) = LEAD_STEPS.iter().copied().find(|l| *l > s.lead)
+        {
+            s.lead = next;
+            s.last_change = now;
+            s.window_underruns = 0;
+            crate::set_info("audioLead", serde_json::json!(s.lead));
+        }
+    }
+
+    /// A long run without an underrun, and the queue never close to empty: step back down.
+    fn note_clean(s: &mut State) {
+        if s.lead <= LEAD_MIN_S || s.ctx.current_time() - s.last_change < STEP_DOWN_AFTER_S {
+            return;
+        }
+        let Some(prev) = LEAD_STEPS.iter().copied().rev().find(|l| *l < s.lead) else { return };
+        s.lead = prev;
+        s.last_change = s.ctx.current_time();
+        crate::set_info("audioLead", serde_json::json!(s.lead));
     }
 
     fn reset(s: &mut State) {
         s.generation = s.generation.wrapping_add(1);
         s.queued = 0;
         s.played = 0;
+        s.starved = 0;
         s.reported = false;
+        // a cold start's hiccup must not count against the next play
+        s.window_start = s.ctx.current_time();
+        s.window_underruns = 0;
         if let Some(node) = &s.node {
             let msg = js_sys::Object::new();
             let _ = js_sys::Reflect::set(&msg, &"type".into(), &"reset".into());
@@ -168,6 +249,11 @@ impl Handle {
 }
 
 impl AudioOut for Handle {
+    /// The adaptive audio lead, in seconds (the frame pump puts sound before picture when it runs low).
+    fn lead_s(&self) -> Option<f64> {
+        Some(self.0.borrow().lead)
+    }
+
     fn start(&mut self, fill: Box<dyn FnMut(&mut [f32], usize) + Send>) -> Result<u32, String> {
         {
             let mut s = self.0.borrow_mut();

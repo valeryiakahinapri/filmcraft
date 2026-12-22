@@ -9,6 +9,8 @@ class FilmcraftOutput extends AudioWorkletProcessor {
     this.gen = 0;
     this.played = 0;
     this.quanta = 0;
+    // frames this processor could not fill because the queue was empty: an underrun
+    this.starved = 0;
     this.port.onmessage = (e) => {
       const m = e.data;
       if (m.type === "reset") {
@@ -16,7 +18,8 @@ class FilmcraftOutput extends AudioWorkletProcessor {
         this.queue = [];
         this.offset = 0;
         this.played = 0;
-        this.port.postMessage({ gen: this.gen, played: 0, time: currentTime });
+        this.starved = 0;
+        this.port.postMessage({ gen: this.gen, played: 0, starved: 0, time: currentTime });
       } else if (m.type === "data" && m.gen === this.gen) {
         this.queue.push(m.samples);
       }
@@ -45,12 +48,15 @@ class FilmcraftOutput extends AudioWorkletProcessor {
     }
     // only real frames advance the clock; a starved queue plays silence and holds it
     this.played += i;
+    if (i < n) {
+      this.starved += n - i;
+    }
     for (; i < n; i++) {
       left[i] = 0;
       right[i] = 0;
     }
     if (++this.quanta % 4 === 0) {
-      this.port.postMessage({ gen: this.gen, played: this.played, time: currentTime });
+      this.port.postMessage({ gen: this.gen, played: this.played, starved: this.starved, time: currentTime });
     }
     return true;
   }

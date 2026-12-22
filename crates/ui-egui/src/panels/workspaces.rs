@@ -175,6 +175,54 @@ fn splice(items: &mut Vec<MenuItem>, prefs: &dock::WorkspacePrefs, session: &fil
     items.splice(at..at, sub);
 }
 
+/// The header's Workspaces button popup: every workspace (the one in use checked), then the
+/// layout commands — the Window ▸ Workspaces submenu's own list, in its wording, one click
+/// closer. The commands sit reset-last here, the Window menu keeps its own order, and its
+/// rows sort; both places stay one behaviour. Every row closes the popup.
+pub fn menu_items(app: &mut FilmcraftApp, ui: &mut egui::Ui) {
+    let current = app.ui.workspace.clone();
+    for name in dock::names(&app.workspaces) {
+        let checked = slug(&name) == slug(&current);
+        // the Window menu's label: the command's where one exists (the built-ins), else the name
+        let id = format!("window.workspace.{}", slug(&name));
+        let label = crate::menus::UI_COMMANDS.iter().find(|cmd| cmd.id == id).map_or(name.as_str(), |cmd| cmd.label);
+        let label = app.ui.language.tr(label).to_string();
+        let r = ui.add(egui::Button::selectable(checked, label.clone()));
+        app.auto.add(&format!("header.workspaces.{}", slug(&name)), r.rect, &label);
+        if r.clicked() {
+            app.set_workspace(&name);
+            ui.close();
+        }
+    }
+    ui.separator();
+    let item = |app: &mut FilmcraftApp, ui: &mut egui::Ui, id: &str, label: &str| -> bool {
+        let r = ui.button(label);
+        app.auto.add(&format!("header.workspaces.{id}"), r.rect, label);
+        r.clicked()
+    };
+    if item(app, ui, "saveChanges", tl!("Save Changes to this Workspace")) {
+        if let Err(e) = save(app, &current) {
+            app.ui.status = e.into();
+        }
+        ui.close();
+    }
+    if item(app, ui, "saveAs", tl!("Save as New Workspace…")) {
+        app.ui.workspace_dialog = Some(WorkspaceDialog::SaveAs { name: String::new() });
+        ui.close();
+    }
+    if item(app, ui, "edit", tl!("Edit Workspaces…")) {
+        app.ui.workspace_dialog = Some(WorkspaceDialog::Edit { selected: Some(current.clone()), name: String::new() });
+        ui.close();
+    }
+    if item(app, ui, "reset", tl!("Reset to Saved Layout")) {
+        app.set_workspace(&current);
+        if let Err(e) = app.forget_remembered_layout(&current) {
+            app.ui.status = e.into();
+        }
+        ui.close();
+    }
+}
+
 /// Save as New Workspace… and Edit Workspaces… dialogs.
 pub fn dialogs(app: &mut FilmcraftApp, ctx: &egui::Context) {
     let Some(mut d) = app.ui.workspace_dialog.clone() else { return };

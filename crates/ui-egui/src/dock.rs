@@ -183,6 +183,11 @@ pub struct WorkspacePrefs {
     /// Premiere (#2421). Reset to Saved Layout still returns to the saved layout.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last: Option<SavedWorkspace>,
+    /// The mode the app last closed in (`Import`, `Edit` or `Export`): the next launch reopens
+    /// in it instead of always the Edit mode. A file an older release wrote has none, and the
+    /// launch stays in the default Edit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_mode: Option<String>,
 }
 
 /// A named workspace. Each representation stays as JSON so one unreadable entry does not
@@ -1084,10 +1089,10 @@ pub struct SeqTabs {
 }
 
 impl SeqTabs {
-    /// The Timeline panel's tab label: its active sequence.
-    pub fn label(&self) -> String {
-        let name = self.open.iter().find(|(id, _)| self.active == Some(*id)).map(|(_, n)| n.clone());
-        name.unwrap_or_else(|| tl!("Timeline: (no sequences)").into())
+    /// The active sequence's name, the Timeline panel's own tab while a sequence is open
+    /// ([`sequence_tabs`] paints the same name on the active switcher tab).
+    pub fn active_name(&self) -> Option<String> {
+        self.open.iter().find(|(id, _)| self.active == Some(*id)).map(|(_, name)| name.clone())
     }
 }
 
@@ -1435,7 +1440,12 @@ mod tests {
             "floating": [{"root": {"Split": {"axis": "Vertical", "size": {"FixedFirst": 100.0},
                 "first": {"Tabs": {"panels": ["Info"], "active": 0}}, "second": {"Tabs": {"panels": ["Effects"], "active": 0}}}},
                 "rect": [10.0, 20.0, 300.0, 304.0]}]}, "hidden": []});
-        let prefs = WorkspacePrefs { saved: vec![SavedWorkspace { name: "Mine".into(), workspace, ..Default::default() }], current: "Mine".into(), last: None };
+        let prefs = WorkspacePrefs {
+            saved: vec![SavedWorkspace { name: "Mine".into(), workspace, ..Default::default() }],
+            current: "Mine".into(),
+            last: None,
+            last_mode: None,
+        };
         let loaded = saved_docking(&prefs, "Mine");
         assert!(loaded.is_docked(PanelKind::Tools) && loaded.is_visible(PanelKind::Info) && loaded.is_visible(PanelKind::Effects), "{loaded:?}");
         let root = loaded.root.as_ref().unwrap();
@@ -1482,11 +1492,24 @@ mod tests {
         assert_eq!(*size, SplitSize::FixedFirst(300.0));
         assert_eq!(saved_docking(&prefs, "Broken"), workspace("Broken"));
         let saved = SavedWorkspace { name: "Mine".into(), workspace: serde_json::to_value(Workspace::new(mine.clone())).unwrap(), ..Default::default() };
-        let prefs = WorkspacePrefs { saved: vec![saved], current: "Mine".into(), last: None };
+        let prefs = WorkspacePrefs { saved: vec![saved], current: "Mine".into(), last: None, last_mode: None };
         let text = serde_json::to_string(&prefs).unwrap();
         assert!(!text.contains("\"layout\":{\"Split\""), "{text}");
         let back: WorkspacePrefs = serde_json::from_str(&text).unwrap();
         assert_eq!(saved_docking(&back, "Mine"), mine);
+    }
+
+    /// `lastMode` round-trips, and a file an older release wrote (no `lastMode`) reads back as
+    /// `None`, so the launch stays in the default Edit mode.
+    #[test]
+    fn last_mode_round_trips_and_defaults_to_none() {
+        let saved = SavedWorkspace::new("Mine", &workspace("Mine")).unwrap();
+        let prefs = WorkspacePrefs { saved: vec![saved], current: "Mine".into(), last: None, last_mode: Some("Import".into()) };
+        let text = serde_json::to_string(&prefs).unwrap();
+        assert!(text.contains("\"lastMode\":\"Import\""), "{text}");
+        assert_eq!(serde_json::from_str::<WorkspacePrefs>(&text).unwrap().last_mode.as_deref(), Some("Import"));
+        let older = text.replace(",\"lastMode\":\"Import\"", "");
+        assert_eq!(serde_json::from_str::<WorkspacePrefs>(&older).unwrap().last_mode, None);
     }
 
     #[test]
@@ -1679,7 +1702,7 @@ mod tests {
             saved: Vec<OldSaved>,
         }
         let read = |layout: &Layout| {
-            let prefs = WorkspacePrefs { saved: vec![SavedWorkspace::new("Mine", layout).unwrap()], current: "Mine".into(), last: None };
+            let prefs = WorkspacePrefs { saved: vec![SavedWorkspace::new("Mine", layout).unwrap()], current: "Mine".into(), last: None, last_mode: None };
             let text = serde_json::to_string(&prefs).unwrap();
             assert_eq!(saved_docking(&serde_json::from_str(&text).unwrap(), "Mine"), *layout, "{text}");
             let old: OldPrefs = serde_json::from_str(&text).unwrap();

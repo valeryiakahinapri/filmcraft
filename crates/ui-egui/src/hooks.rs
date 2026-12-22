@@ -13,6 +13,11 @@ pub trait AudioOut {
     }
     /// Frames played since `start` (the playback master clock), if the device reports it.
     fn played_frames(&self) -> Option<u64>;
+    /// Seconds of audio queued ahead of the device, when the platform can say (the web mixer
+    /// knows; a desktop ring does not). The frame pump uses it to put sound before picture.
+    fn lead_s(&self) -> Option<f64> {
+        None
+    }
     /// Called every frame while playing, before `played_frames`: restart a stream the device
     /// dropped (a driver error, an unplugged device), keeping the clock and `fill`. A stream that
     /// cannot be restarted reports `played_frames() == None`.

@@ -28,8 +28,14 @@ pub enum Which {
     Program,
 }
 
-const WEB_SCRUB_PREVIEW_INTERVAL: f64 = 1.0 / 15.0;
-const WEB_SCRUB_PREVIEW_SCALE: f32 = 0.5;
+/// The scrub request interval when nothing has been measured yet.
+const SCRUB_PREVIEW_INTERVAL: f64 = 1.0 / 15.0;
+/// The scale rungs a scrub may use, coarsest last (the frame cache buckets them). The rung is
+/// picked from the measured cost of a frame on screen ([`FrameServer::scrub_cost`]): a machine
+/// that keeps up scrubs near full resolution; a slow one drops a rung instead of dropping out.
+const SCRUB_SCALES: [f32; 3] = [0.75, 0.5, 0.375];
+/// Above this many milliseconds a frame costs, one rung coarser.
+const SCRUB_COST_STEP_MS: f64 = 9.0;
 
 fn web_scrubbing(app: &FilmcraftApp, which: Which) -> bool {
     // The unified scrub latch (noted by every scrub surface, aged by `scrub_tick` once per pass):
@@ -48,20 +54,33 @@ fn scrub_preview(app: &FilmcraftApp, which: Which) -> bool {
     which == Which::Program && app.scrubbing() && app.session.prefs.media.scrub_preview
 }
 
-fn request_frame_due(ctx: &egui::Context, which: Which, web_scrubbing: bool) -> bool {
+fn request_frame_due(ctx: &egui::Context, which: Which, web_scrubbing: bool, cost_ms: f64) -> bool {
     // Native builds never scrub-preview-gate (`web_scrubbing` is wasm-only); skip the throttle's
     // data write-lock work entirely so the native Program monitor takes no per-frame write-lock.
     if !cfg!(target_arch = "wasm32") {
         return true;
     }
-    which != Which::Program || scrub_preview_request_due(ctx, ctx.input(|i| i.time), web_scrubbing)
+    which != Which::Program || scrub_preview_request_due(ctx, ctx.input(|i| i.time), web_scrubbing, scrub_preview_interval(cost_ms))
 }
 
-fn scrub_preview_scale(scale: f32, scrubbing: bool) -> f32 {
-    if scrubbing { scale.min(WEB_SCRUB_PREVIEW_SCALE) } else { scale }
+fn scrub_preview_scale(scale: f32, scrubbing: bool, cost_ms: f64) -> f32 {
+    if !scrubbing {
+        return scale;
+    }
+    let step = ((cost_ms / SCRUB_COST_STEP_MS) as usize).min(SCRUB_SCALES.len() - 1);
+    scale.min(SCRUB_SCALES[step])
 }
 
-fn scrub_preview_request_due(ctx: &egui::Context, now: f64, scrubbing: bool) -> bool {
+/// The interval between scrub requests, from the measured cost of a frame: a fast machine asks
+/// for every frame, a slow one for fewer, instead of a fixed fifteen per second.
+fn scrub_preview_interval(cost_ms: f64) -> f64 {
+    if !cost_ms.is_finite() || cost_ms <= 0.0 {
+        return SCRUB_PREVIEW_INTERVAL;
+    }
+    (cost_ms / 1000.0 * 1.5).clamp(1.0 / 60.0, 1.0 / 8.0)
+}
+
+fn scrub_preview_request_due(ctx: &egui::Context, now: f64, scrubbing: bool, interval: f64) -> bool {
     let id = egui::Id::unique("web-scrub-preview-last-request");
     if !scrubbing {
         ctx.data_mut(|data| data.remove::<f64>(id));
@@ -73,7 +92,7 @@ fn scrub_preview_request_due(ctx: &egui::Context, now: f64, scrubbing: bool) -> 
     }
     ctx.data_mut(|data| {
         let last = data.get_temp::<f64>(id);
-        if last.is_none_or(|last| !last.is_finite() || now < last || now - last >= WEB_SCRUB_PREVIEW_INTERVAL) {
+        if last.is_none_or(|last| !last.is_finite() || now < last || now - last >= interval) {
             data.insert_temp(id, now);
             true
         } else {
@@ -112,16 +131,20 @@ mod web_scrub_tests {
     use super::*;
 
     #[test]
-    fn browser_scrub_preview_is_half_resolution_at_fifteen_fps_and_resets_on_release() {
+    fn the_scrub_ladder_follows_the_measured_cost_and_resets_on_release() {
         let ctx = egui::Context::default();
-        assert_eq!(scrub_preview_scale(1.0, true), 0.5);
-        assert_eq!(scrub_preview_scale(0.25, true), 0.25);
-        assert_eq!(scrub_preview_scale(1.0, false), 1.0);
-        assert!(scrub_preview_request_due(&ctx, 0.0, true));
-        assert!(!scrub_preview_request_due(&ctx, 0.05, true));
-        assert!(scrub_preview_request_due(&ctx, 0.067, true));
-        assert!(scrub_preview_request_due(&ctx, 0.07, false), "release requests full-quality frame immediately");
-        assert!(scrub_preview_request_due(&ctx, 0.071, true), "the next drag requests immediately");
+        assert_eq!(scrub_preview_scale(1.0, true, 0.0), 0.75, "a fast machine scrubs near full resolution");
+        assert_eq!(scrub_preview_scale(1.0, true, 9.0), 0.5, "an expensive frame drops one rung");
+        assert_eq!(scrub_preview_scale(1.0, true, 40.0), 0.375, "a slow machine takes the coarsest rung");
+        assert_eq!(scrub_preview_scale(0.25, true, 0.0), 0.25, "never above the monitor's own scale");
+        assert_eq!(scrub_preview_scale(1.0, false, 40.0), 1.0, "not scrubbing: full resolution");
+        assert_eq!(scrub_preview_interval(0.0), 1.0 / 15.0, "unmeasured: the old default rate");
+        assert!(scrub_preview_interval(5.0) < scrub_preview_interval(20.0), "a slow frame is requested less often");
+        assert!(scrub_preview_request_due(&ctx, 0.0, true, 1.0 / 15.0));
+        assert!(!scrub_preview_request_due(&ctx, 0.05, true, 1.0 / 15.0));
+        assert!(scrub_preview_request_due(&ctx, 0.067, true, 1.0 / 15.0));
+        assert!(scrub_preview_request_due(&ctx, 0.07, false, 1.0 / 15.0), "release requests full-quality frame immediately");
+        assert!(scrub_preview_request_due(&ctx, 0.071, true, 1.0 / 15.0), "the next drag requests immediately");
     }
 }
 
@@ -158,9 +181,11 @@ fn draw_picture(app: &mut FilmcraftApp, ui: &mut egui::Ui, which: Which, mv: &cr
     let playing = if which == Which::Program { app.playback.playing } else { app.source_playback.clock.playing };
     let res = mv.effective_res(playing);
     let web_scrubbing = web_scrubbing(app, which);
+    // what a frame on screen costs this machine, source time included (the scrub ladder's input)
+    let cost_ms = app.frames.scrub_cost() * 1000.0;
     // frame pixels per screen pixel along the axis that needs the most of them
     let screen_scale = (pic.width() * ppp / frame_size.0.max(1) as f32).max(pic.height() * ppp / frame_size.1.max(1) as f32).min(1.0);
-    let scale = quantize_scale(scrub_preview_scale(res.scale().min(screen_scale.max(1.0 / 32.0)), web_scrubbing));
+    let scale = quantize_scale(scrub_preview_scale(res.scale().min(screen_scale.max(1.0 / 32.0)), web_scrubbing, cost_ms));
     let frame = rate.frame_at(time);
     let rev = match target {
         Target::Item(i) => app.item_revision(i),
@@ -187,7 +212,7 @@ fn draw_picture(app: &mut FilmcraftApp, ui: &mut egui::Ui, which: Which, mv: &cr
     let speed = if which == Which::Program { app.playback.speed } else { app.source_playback.clock.speed };
     // while playing, which way: frames on the other side of the playhead are not due yet
     let dir = playing.then(|| play_direction(speed));
-    let request_frame = request_frame_due(&ctx, which, web_scrubbing);
+    let request_frame = request_frame_due(&ctx, which, web_scrubbing, cost_ms);
     schedule_preview_frame(app, PreviewFrameRequest { which, key, rate, scale, project: &project, speed, duration, playing, request_frame });
     let asked = asked_before(app, prefix, key, playing);
     let tex_name = if channel {
