@@ -36,6 +36,10 @@ documents were produced this round and are the source of truth for this section:
 | P0.4 | Origin/auth policy for the page API | A cross-origin or untokenized caller is rejected |
 | P0.5 | Expose scrub p95 and audio underruns to the page | The gate's two unprobed assertions run |
 
+The contract for P0.2–P0.4 (method shapes, event types, the same-origin/cross-origin threat model
+and the test plan) is drafted in
+[`docs/web-api-contract-draft.md`](../docs/web-api-contract-draft.md); review it before coding.
+
 ### 7.3 Phase 1 — workspace MVP
 
 Authentication and tenancy (G18), roles and ACLs (G19), object storage with presigned URLs (G20),

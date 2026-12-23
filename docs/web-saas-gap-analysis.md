@@ -144,6 +144,10 @@ adopting once the bundle is rebuilt for G1, not on its own.
 
 ### 3.2 Bridge and host integration (the "can another product use it" seam)
 
+The concrete contract for the first three items (G6, G7, G9) is drafted in
+[`web-api-contract-draft.md`](web-api-contract-draft.md): method shapes, event types, the
+same-origin/cross-origin threat model and the test plan.
+
 **G6. No event stream.**
 Every host integration today polls. Jobs (export, proxy transcode, render), autosave, recovery,
 errors and undo/redo boundaries are invisible unless the host asks. A SaaS host needs push:
