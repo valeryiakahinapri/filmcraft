@@ -205,6 +205,28 @@ checkpoint merge cheaper.
 | v0.21.1 | 2026-12-07 | content diff | 0 | Media paths relative to the project (#5568) |
 | next | — | content diff | expected in web/cloud + panels | Adopt schema v22, `.fcmod` design, WebGL2 |
 
+### 5.1 Next checkpoint: task list and estimates
+
+Estimates are agent working days on this 4 GiB / 2 CPU sandbox (the wasm rebuild alone is ~1 h;
+the it-suite ~20 min per run). Order matters: each task's output is the next one's input.
+
+| # | Task | Estimate | Done when |
+|---|---|---|---|
+| C1 | Baseline: tag the current fork tip, record the deployed build hash, run it/web/engine suites and the browser gate; save the logs | 0.5 d | A baseline report exists in the round notes |
+| C2 | Fetch the new tag into the bare upstream clone; compute `--stat`/`--dirstat`; list the files that overlap our cloud/host modules | 0.5 d | The conflict forecast names files, not areas |
+| C3 | Branch `checkpoint/vX.Y.Z`; apply `git diff vPREV..vNEW \| git apply --3way` | 0.5 d | The tree applies or the conflicts are enumerated |
+| C4 | Resolve `apps/filmcraft-web` conflicts, keeping `cloud*`, `storage*`, `fullscreen`, `hostmode` intact; prefer moving our additions into new modules over editing upstream files | 2–3 d | `cargo check --target wasm32-unknown-unknown -p filmcraft-web` is clean |
+| C5 | Resolve `crates/ui-egui` panel/dock/header conflicts and `crates/engine` patch conflicts | 2–4 d | `cargo test -p filmcraft-ui-egui --lib` passes |
+| C6 | Adopt schema v22 and the `project_folder` design; if the full folder editor is too large, adopt the schema and add a read-only v22 opener with a clear error | 2–3 d | A v22 project opens or is refused with a precise message; file tests pass |
+| C7 | Port WebGL2/`?webgl`/`?cpu` and the on-demand font pipeline if they are not already in the diff | 1–2 d | The editor starts with WebGPU disabled; fonts load on language switch |
+| C8 | Update the browser gate and any control-protocol client to send the `auth` frame first | 0.5 d | The gate is green against the new bundle |
+| C9 | Rebuild (release, `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16`), wasm-opt, Brotli; measure; deploy the preview | 1 d | New hash recorded; Brotli size within 10% of 12.2 MB or a documented reason |
+| C10 | Run every gate: it-suite, web tests, engine file tests, browser gate on Chrome/Firefox/Safari | 1–2 d | All green, or failures triaged as test debt vs regression |
+| C11 | Docs: `web.md`, `project-files.md`, `control-protocol.md`, PLAN/HANDOFF, checkpoint log | 0.5 d | The checkpoint log row is filled |
+
+Total: roughly 12–18 agent days, dominated by C4–C6. Do not start C3 without C1 and C2; a
+checkpoint without a baseline cannot tell a regression from pre-existing rot.
+
 ## 6. Risks
 
 - **Conflict burn.** Each checkpoint touches the files our cloud work lives in. Mitigation: keep

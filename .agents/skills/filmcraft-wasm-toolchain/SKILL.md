@@ -141,7 +141,7 @@ Two durable methods from the December 2026 survey:
   packaging, not product code — see [the fork survey](../../../docs/fork-survey.md).
 
 Raw counts, theme shares and the reusable patterns are in
-[`kb/upstream-fork-survey.md`](../kb-upstream-fork-survey.md).
+[`kb-upstream-fork-survey.md`](../../kb-upstream-fork-survey.md).
 
 ## Asset and clean-room constraints
 
