@@ -40,10 +40,26 @@ impl Driver {
     }
 
     /// Hover the widget whose accessible label is `label`, as the pointer would; the menus open
-    /// their submenus on hover, as native menus do.
+    /// their submenus on hover, as native menus do. `role` disambiguates from same-labelled
+    /// widgets elsewhere in the window (the header's Workspaces button has the same label as the
+    /// Window ▸ Workspaces menu entry).
     fn hover(&mut self, label: &str) {
         use egui_kittest::kittest::Queryable;
         self.harness.get_by_label(label).hover();
+        self.frames(3);
+    }
+
+    /// Hover the menu entry labelled `label`. The header's Workspaces button carries the same
+    /// label, so a label-only `get_by_label` query is ambiguous; pick the Button-role node
+    /// below the header row (the header's icon buttons sit at the top of the window, the open
+    /// menu's entries below it).
+    fn hover_menu(&mut self, label: &str) {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        self.harness
+            .get_all_by_label(label)
+            .find(|n| n.accesskit_node().role() == egui::Role::Button && n.rect().min.y > 40.0)
+            .unwrap_or_else(|| panic!("no menu entry labelled {label} below the header row"))
+            .hover();
         self.frames(3);
     }
 
@@ -425,7 +441,7 @@ fn the_workspaces_menu_saves_resets_and_opens_the_dialogs() {
         d.click("header.menu");
         d.click("menu.Window");
         // The Workspaces submenu opens on hover, as in a native menu.
-        d.hover("Workspaces");
+        d.hover_menu("Workspaces");
     };
     open_window_workspaces(&mut d);
     d.snapshot("header-menu");

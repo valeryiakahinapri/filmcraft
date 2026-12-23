@@ -128,7 +128,14 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
         let hint = p.clone().with_layer_id(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("header-stage-hint")));
         let galley = hint.layout_no_wrap(crate::i18n::t(st.label).to_owned(), Tokens::ui(11.0), t.text);
         let left = (hovered_rect.center().x - galley.size().x / 2.0).max(rect.min.x).min((rect.max.x - galley.size().x).max(rect.min.x));
-        hint.with_clip_rect(rect.expand2(vec2(0.0, 40.0))).galley(pos2(left, rect.max.y + 3.0), galley, t.text);
+        let band = hint.with_clip_rect(rect.expand2(vec2(0.0, 40.0)));
+        // The name rides a chip of its own in the open-widget look (as the menus do): as loose
+        // text it would read as colliding with the panel cards' tab row just below the header.
+        let chip = egui::Rect::from_min_size(pos2(left, rect.max.y + 3.0), galley.size()).expand2(vec2(7.0, 3.0));
+        let wv = &ui.style().visuals.widgets.open;
+        band.rect_filled(chip, 4.0, wv.weak_bg_fill);
+        band.rect_stroke(chip, 4.0, wv.bg_stroke, egui::StrokeKind::Inside);
+        band.galley(pos2(left, rect.max.y + 3.0), galley, t.text);
     }
     // Document title, centred
     let title = if app.session.is_dirty() { tlf!("{name} - Edited", name = app.session.project.name) } else { app.session.project.name.clone() };
@@ -137,7 +144,12 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
     let mut btn = |ui: &mut egui::Ui, icon: Icon, id: &str, tip: &str, app: &mut FilmcraftApp| -> egui::Response {
         let r = Rect::from_center_size(pos2(rx - 14.0, rect.center().y), vec2(28.0, 28.0));
         rx -= 38.0;
+        // The button is drawn directly with `interact`, so its accesskit role must be stated
+        // too — without `widget_info` a screen reader sees a roleless shape, and the
+        // Workspaces button collides with the Window ▸ Workspaces menu entry in queries
+        // that filter by role (the icon is the only visible label).
         let resp = ui.interact(r, egui::Id::unique(("hdr", id)), Sense::click()).on_hover_text(tip);
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, resp.enabled(), tip.to_owned()));
         app.auto.add(&format!("header.{id}"), r, tip);
         if resp.hovered() {
             ui.painter().rect_filled(r, 4.0, t.hover);
