@@ -128,24 +128,37 @@ Import screen's four 260 pt cards (1112 pt with margins) need a wrap. The conser
 is a shell floor at 1024×640 with horizontal scroll — spike early (a scrolling body rect
 interacts with craft-ui's `float_bounds`/hit testing in screen coordinates).
 
-**I. Test harness**: the browser gate scripts (`gate-round.sh`, `gate-js/gate.js`) were never
-committed and were lost with a sandbox recycle — **commit them**. Then: a viewport matrix
-(1920×1080, 1440×900, 1280×800, 1024×640, 900×560) asserting per mode that no panel rect is
-inverted or outside the window; a layout round-trip check; a rail collapse/expand check per
-mode; a scrub-latency probe (`perf.stats.monitor` lag p95 < 150 ms, never > 400 ms); an audio
-underrun assertion over a 5 s playback (the §3.3 counter exists for it).
+**I. Test harness**: the browser gate is **committed**: `packaging/web/gate-browser.py` (Playwright,
+`--executable` accepts any Chromium). It asserts boot, the viewport matrix (1920×1080, 1440×900,
+1280×800, 1024×640, 900×560) × mode rect validity (no inverted rect, nothing outside the window),
+the layout round-trip (`exportLayout`/`applyLayout`) and 5 s of playback (frames shown, fps meter
+alive). Still unprobed — blocked on product, not harness: the scrub-latency p95
+(`perf.stats.monitor` lag p95 < 150 ms, never > 400 ms; `perf.stats` is a control method but the
+monitor-lag histogram is not page-visible) and the audio-underrun assertion over a 5 s playback
+(the §3.3 counter exists in `apps/filmcraft-web/src/audio.rs` but is not page-visible). Expose
+both through `api.rs`/`ui.inspect` when that work resumes.
 
-**J. Rebuild + deploy**: this round's wasm bundle was not rebuilt; the deployed preview still
-runs the previous build. Rebuild, deploy, and run the browser gate against the new bundle.
+**J. Rebuild + deploy — DONE**: the bundle was rebuilt and deployed as hash
+`cb94057c94b23675` (Brotli 12.2 MB) with the a11y/chip fixes; the preview serves it through
+`packaging/web/preview-server.py` (the Next dev server does not survive the sandbox), and
+`packaging/web/deploy-preview.sh` is the repeatable path for the next rebuild. The browser gate
+(§5.I) runs against it.
 
 ## 6. Validation record for what landed
 
-- `cargo test -p filmcraft-ui-egui --lib`: **417 passed**, 0 failed, 1 ignored (native).
+- **The kittest integration suite (`tests/it`) is green: 876 passed, 0 failed, 8 ignored**
+  (native, with software-rendered snapshot PNGs via SwiftShader Vulkan). It had not run since
+  before the foldable-bin round (`18463fb5`), and ten tests had rotted — all fixed test-side
+  this round: dock-tree walkers that stopped at `Node::Split`, Effect Controls tab activations
+  (the group fronts Source now), the embedding harness' private driver, the closed-Source
+  premise, the narrow-bin-column column-drag setups, the control-drag divider id, and the
+  legacy workspace round-trip's dock flattening (the old `Tree` format cannot express a dock:
+  it flattens to the tab stacks where they sat, which `workspace_compat` already defined —
+  the test now pins that policy).
+- `cargo test -p filmcraft-ui-egui --lib`: **417 passed**, 0 failed, 1 ignored (native; carried
+  over — no lib source changed in the test round).
 - `cargo test -p filmcraft-engine --lib file_tests`: **8 passed** (includes both v0.21.1 tests).
 - `cargo test -p filmcraft-web`: **27 passed** (native).
 - `cargo check -p filmcraft-ui-egui -p filmcraft-web --target wasm32-unknown-unknown`: clean,
-  three separate validations across the round.
-- The kittest integration suite (`tests/it`) was **not** run in this sandbox (the 9.9 GB rootfs
-  filled at 99 % during the native build). The two adapted integration files
-  (`sequence_tabs_ui.rs`, `shared_docking_ui.rs`) were reviewed line-by-line against the new
-  source behaviour; run them on the next machine that can.
+  validated across the earlier rounds of this branch (the test round changes no product source,
+  so the deployed bundle stands).
