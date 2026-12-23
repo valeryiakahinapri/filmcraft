@@ -212,10 +212,18 @@ fn wheel_over_a_tab_strip_switches_tabs() {
     use craft_behavior::dock::Node;
     use filmcraft_ui_egui::dock::PanelKind;
     fn shown(d: &mut Driver) -> PanelKind {
+        // Project's group can sit in a plain split's tabs or in a dock column's groups (the
+        // Editing default's bin column is a `Node::Dock`); find it in either.
+        fn active_of(panels: &[PanelKind], active: usize) -> Option<PanelKind> {
+            panels.contains(&PanelKind::Project).then(|| panels.get(active).copied()).flatten()
+        }
         fn find(n: &Node<PanelKind>) -> Option<PanelKind> {
             match n {
-                Node::Tabs { panels, active, .. } if panels.contains(&PanelKind::Project) => panels.get(*active).copied(),
+                Node::Tabs { panels, active, .. } => active_of(panels, *active),
                 Node::Split { first, second, .. } => find(first).or_else(|| find(second)),
+                Node::Dock { columns, .. } => columns
+                    .iter()
+                    .find_map(|c| c.groups.iter().find_map(|g| active_of(&g.panels, g.active))),
                 _ => None,
             }
         }
@@ -259,10 +267,16 @@ fn wheel_over_a_tab_strip_switches_tabs() {
 
     // the group's last tab, whatever the built-in layout is, and no wrap past it
     fn group(d: &mut Driver) -> Vec<PanelKind> {
+        fn panels_of(panels: &[PanelKind]) -> Option<Vec<PanelKind>> {
+            panels.contains(&PanelKind::Project).then(|| panels.to_vec())
+        }
         fn find(n: &Node<PanelKind>) -> Option<Vec<PanelKind>> {
             match n {
-                Node::Tabs { panels, .. } if panels.contains(&PanelKind::Project) => Some(panels.clone()),
+                Node::Tabs { panels, .. } => panels_of(panels),
                 Node::Split { first, second, .. } => find(first).or_else(|| find(second)),
+                Node::Dock { columns, .. } => columns
+                    .iter()
+                    .find_map(|c| c.groups.iter().find_map(|g| panels_of(&g.panels))),
                 _ => None,
             }
         }
@@ -930,7 +944,10 @@ fn opening_a_clip_in_source_focuses_it_so_space_plays_it() {
 fn opening_a_clip_in_source_reopens_a_closed_source_panel() {
     use filmcraft_ui_egui::dock::PanelKind;
     let (mut d, a, _, _) = inspector_selection_driver();
-    // The Editing layout leaves Source out to begin with — the same state a closed panel is in.
+    // The Editing layout docks Source (fronting it in its group) — close it, which is the same
+    // hidden state the layout used to start in before the group kept Source.
+    d.ok("ui.panel.close", json!({"panel": "Source"}));
+    d.frames(2);
     assert!(!d.app().ui.dock.contains(&PanelKind::Source), "Source is not docked");
     d.exec("source.open", json!({"item": a.0}));
     d.frames(3);

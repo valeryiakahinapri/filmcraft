@@ -219,7 +219,10 @@ fn modified_control_drag_keeps_shift_until_release_and_clears_it_afterward() {
     let (request, reply) = ControlRequest::new(
         "ui.drag",
         json!({
-            "from":{"id":"dock.gutter."},"to":{"id":"dock.gutter.","fy":3.0},"steps":4,"shift":true,
+            // The bin column round made the root split's second child a dock column, so the
+            // root's gutter is now its column edge (`dock.columnEdge.Project`); the first-level
+            // split divider — `dock.gutter.a` — is the gutter this drags today.
+            "from":{"id":"dock.gutter.a"},"to":{"id":"dock.gutter.a","fy":3.0},"steps":4,"shift":true,
         }),
     );
     d.tx.send(request).unwrap();

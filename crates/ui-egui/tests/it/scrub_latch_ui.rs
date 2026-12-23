@@ -126,6 +126,8 @@ fn a_transition_lane_drag_latches_the_scrub() {
     let mut d = Driver::open(demo_session(), builder().with_step_dt(1.0 / 60.0));
     let id = d.harness.state().session.active_sequence().unwrap().video_tracks[0].transitions[0].id.0;
     d.click(&format!("timeline.transition.{id}"));
+    // Selecting a transition does not front the Effect Controls tab; the test asks for it.
+    d.ok("ui.panel.show", json!({"panel": "EffectControls"}));
     d.wait_for("effectControls.transition.timeline.ruler");
     let (before, after) = d.drag_element("effectControls.transition.timeline.ruler", 6);
     assert_ne!(before, after, "the drag moved the playhead");

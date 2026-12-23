@@ -121,6 +121,7 @@ fn list_view_columns_sort_resize_and_rename() {
     assert!(y(&mut d, first) > y(&mut d, last));
     // drag the Frame Rate column wider (saved in preferences)
     let w0 = d.app().session.prefs.project_panel.view.columns.iter().find(|c| c.name == "Frame Rate").unwrap().width;
+    d.wait_for("project.list.resize.Frame Rate");
     let r = d.rect("project.list.resize.Frame Rate");
     let (cx, cy) = (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
     d.ok("ui.drag", json!({"from": {"x": cx, "y": cy}, "to": {"x": cx + 60.0, "y": cy}}));
@@ -1485,8 +1486,11 @@ fn a_list_column_dragged_past_the_header_is_still_written_to_preferences() {
     let mut d = Driver::with(session);
     d.ok("ui.panel.show", json!({"panel": "Project"}));
     d.ok("ui.set", json!({"focused": "Project"}));
+    // The docked bin column starts narrow; maximized, 800 points of drag take the edge (and its
+    // handle) past the header's right end — the intent the old wide-docked-panel run had.
+    d.ok("ui.menu.invoke", json!({"id": "window.maximizeFrame"}));
     footage_in(&mut d, "list");
-    // in the docked panel, 800 points of drag take the edge (and its handle) past the header's end
+    d.wait_for("project.list.resize.Frame Rate");
     let r = d.rect("project.list.resize.Frame Rate");
     let (cx, cy) = centre(r);
     d.ok("ui.drag", json!({"from": {"x": cx, "y": cy}, "to": {"x": cx + 800.0, "y": cy}}));

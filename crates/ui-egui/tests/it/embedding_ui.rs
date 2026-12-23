@@ -2,60 +2,21 @@
 //! the project, so project construction is not an entry point), and `?player` mode is a preview
 //! player — the Program monitor and its transport, and nothing of the editor.
 
-use std::sync::mpsc::{Sender, channel};
+use serde_json::json;
 
-use egui_kittest::Harness;
-use filmcraft_engine::Session;
-use filmcraft_ui_egui::FilmcraftApp;
-use filmcraft_ui_egui::control::ControlRequest;
-use serde_json::{Value, json};
+use crate::support::{Drive, Launch, driver};
 
-struct Driver {
-    harness: Harness<'static, FilmcraftApp>,
-    tx: Sender<ControlRequest>,
-}
+driver!(Driver);
 
 impl Driver {
+    /// The demo project in the usual window, on the shared harness (headless framework installed).
     fn demo() -> Self {
-        let mut session = Session::default();
-        session.execute("file.openDemoProject", json!({})).expect("demo project");
-        let (tx, rx) = channel();
-        let app = FilmcraftApp::new(session).with_control(rx);
-        let harness = Harness::builder().with_size(egui::vec2(1600.0, 980.0)).with_max_steps(10_000).build_eframe(move |_cc| app);
-        let mut d = Driver { harness, tx };
-        d.frames(4);
-        d
+        <Self as Launch>::demo()
     }
-    fn frames(&mut self, n: usize) {
-        for _ in 0..n {
-            let ctx = self.harness.ctx.clone();
-            let mut raw = std::mem::take(self.harness.input_mut());
-            eframe::App::raw_input_hook(self.harness.state_mut(), &ctx, &mut raw);
-            *self.harness.input_mut() = raw;
-            self.harness.step();
-        }
-    }
-    fn ok(&mut self, method: &str, params: Value) -> Value {
-        let (req, reply) = ControlRequest::new(method, params.clone());
-        self.tx.send(req).expect("control channel");
-        for _ in 0..600 {
-            self.frames(1);
-            if let Ok(r) = reply.try_recv() {
-                assert_eq!(r["ok"], true, "{method} {params}: {r}");
-                return r["result"].clone();
-            }
-        }
-        panic!("no reply to {method} {params}");
-    }
-    fn has(&mut self, id: &str) -> bool {
-        self.frames(2);
-        let ids = self.ok("ui.elements", json!({"prefix": id}));
-        ids.as_array().expect("elements").iter().any(|e| e["id"].as_str() == Some(id))
-    }
+
     fn any(&mut self, prefix: &str) -> bool {
         self.frames(2);
-        let ids = self.ok("ui.elements", json!({"prefix": prefix}));
-        !ids.as_array().expect("elements").is_empty()
+        !self.ids(prefix).is_empty()
     }
 }
 

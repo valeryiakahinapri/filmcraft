@@ -50,6 +50,8 @@ fn card_outline_at(shapes: &[&egui::Shape], at: egui::Pos2) -> Option<egui::Rect
 fn cards_round_the_group_frame_and_the_menu_button_ends_the_strip() {
     let mut d = Driver::demo();
     d.ok("ui.set", json!({"workspace": "Editing"}));
+    // The group fronts Source by default; the Effect Controls body only draws as the active tab.
+    d.ok("ui.panel.show", json!({"panel": "EffectControls"}));
     d.frames(3);
     // A body of each kind first: a padded tool panel, the document viewer, the Timeline
     // document panel and the tall bin column — its body, its group's tab and the ≡ button.

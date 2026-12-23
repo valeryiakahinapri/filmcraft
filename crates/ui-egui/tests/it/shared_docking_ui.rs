@@ -1,7 +1,7 @@
 //! Shared docking preserves FilmCraft document state and legacy workspace files.
 
 use crate::support::demo_session;
-use craft_behavior::dock::{Action, DockPlacement, DockSide, Node, SplitSize, Target};
+use craft_behavior::dock::{Action, Column, DockEdge, DockPlacement, DockSide, Group, Node, SplitSize, Target};
 use craft_behavior::flow::Axis;
 use egui::{Event, Modifiers, PointerButton, Rect, pos2, vec2};
 use egui_kittest::Harness;
@@ -112,13 +112,25 @@ fn shared_transactions_keep_selection_and_reject_invalid_moves_atomically() {
 fn builtin_and_legacy_workspace_shapes_roundtrip_and_save_floating() {
     for name in dock::WORKSPACES {
         let layout = dock::workspace(name);
-        for entry in
-            [json!({"name": name, "workspace": dock::Workspace::new(layout.clone())}), json!({"name": name, "layout": legacy(layout.root.as_ref().unwrap())})]
-        {
+        // The current `workspace` entry round-trips the dock exactly. The legacy `layout`
+        // format has no dock columns: they flatten to the tab stacks where they sat
+        // (`workspace_compat`'s writer), and the legacy reader imports that shape back — the
+        // legacy round-trip of a docked layout lands on [`legacy_shape`], dock-free but
+        // panel-exact.
+        for (entry, expected) in [
+            (
+                json!({"name": name, "workspace": dock::Workspace::new(layout.clone())}),
+                layout.clone(),
+            ),
+            (
+                json!({"name": name, "layout": legacy(layout.root.as_ref().unwrap())}),
+                root(legacy_shape(layout.root.as_ref().unwrap())),
+            ),
+        ] {
             let prefs: dock::WorkspacePrefs = serde_json::from_value(json!({"saved": [entry], "current": name})).unwrap();
             let loaded = dock::saved_docking(&prefs, name);
             loaded.validate().unwrap();
-            assert_eq!(loaded, layout);
+            assert_eq!(loaded, expected);
             assert!(serde_json::to_value(&prefs).unwrap()["saved"][0].get("floating").is_none());
         }
     }
@@ -171,7 +183,10 @@ fn legacy_effects_workspace_drops_only_the_known_inactive_duplicate() {
     assert_eq!(dock::saved_docking(&prefs, "Historical Effects"), expected);
 }
 
-/// The frame tree as FilmCraft wrote it before its workspaces were craft-ui workspaces.
+/// The frame tree as FilmCraft wrote it before its workspaces were craft-ui workspaces: tabs
+/// and splits in the old field spellings, and a dock column — new since that format —
+/// flattened to the tab stacks where it sat, exactly as `workspace_compat`'s writer converts
+/// it, so an old reader sees the same panels in the same places.
 fn legacy(node: &Node<PanelKind>) -> serde_json::Value {
     match node {
         Node::Tabs { panels, active, .. } => json!({"Tabs": {"panels": panels, "active": active}}),
@@ -181,12 +196,88 @@ fn legacy(node: &Node<PanelKind>) -> serde_json::Value {
                 SplitSize::Ratio(v) => json!({"Ratio": v}),
                 SplitSize::FixedFirst(v) => json!({"FixedA": v}),
                 SplitSize::FixedSecond(v) => json!({"FixedB": v}),
-                _ => unreachable!(),
+                _ => unreachable!("SplitSize is Ratio, FixedFirst or FixedSecond"),
             },
             "a": legacy(first),
             "b": legacy(second),
         }}),
-        _ => unreachable!(),
+        Node::Dock { side, columns, .. } => {
+            // the columns run from the window edge inward, so left-to-right reverses an End dock
+            let mut left_to_right: Vec<&Column<PanelKind>> = columns.iter().collect();
+            if matches!(side, DockEdge::End) {
+                left_to_right.reverse();
+            }
+            let mut out = None;
+            for inner in left_to_right {
+                let next = legacy_stack(&inner.groups);
+                out = Some(match out {
+                    None => next,
+                    Some(first) => json!({"Split": {"vertical": false, "size": {"Ratio": 0.5}, "a": first, "b": next}}),
+                });
+            }
+            out.unwrap_or_else(|| json!({"Tabs": {"panels": [], "active": 0}}))
+        }
+        _ => unreachable!("the built-in workspaces carry no other node kinds"),
+    }
+}
+
+/// A dock column's groups as the old tree: stacked top-to-bottom, each group's preferred height
+/// kept as the fixed first share where it has one, equal shares otherwise.
+fn legacy_stack(groups: &[Group<PanelKind>]) -> serde_json::Value {
+    let Some((first, rest)) = groups.split_first() else {
+        return json!({"Tabs": {"panels": [], "active": 0}});
+    };
+    let tabs = json!({"Tabs": {"panels": first.panels.clone(), "active": first.active}});
+    if rest.is_empty() {
+        return tabs;
+    }
+    let share = first
+        .height
+        .filter(|height| height.is_finite() && *height > 0.0)
+        .map(|height| json!({"FixedA": height}))
+        .unwrap_or(json!({"Ratio": 1.0 / groups.len() as f32}));
+    json!({"Split": {"vertical": true, "size": share, "a": tabs, "b": legacy_stack(rest)}})
+}
+
+/// The layout the legacy reader lands on for `node`'s legacy form: the same flattening as
+/// [`legacy`], as nodes — identity for dock-free trees, the pre-dock shape for docked ones.
+fn legacy_shape(node: &Node<PanelKind>) -> Node<PanelKind> {
+    fn stack(groups: &[Group<PanelKind>]) -> Node<PanelKind> {
+        let Some((first, rest)) = groups.split_first() else {
+            return Node::tabs(Vec::new(), 0);
+        };
+        let tabs = Node::tabs(first.panels.clone(), first.active);
+        if rest.is_empty() {
+            return tabs;
+        }
+        let share = first
+            .height
+            .filter(|height| height.is_finite() && *height > 0.0)
+            .map(SplitSize::FixedFirst)
+            .unwrap_or(SplitSize::Ratio(1.0 / groups.len() as f32));
+        Node::split(Axis::Y, share, tabs, stack(rest))
+    }
+    match node {
+        Node::Tabs { panels, active, .. } => Node::tabs(panels.clone(), *active),
+        Node::Split { axis, size, first, second, .. } => {
+            Node::split(*axis, size.clone(), legacy_shape(first), legacy_shape(second))
+        }
+        Node::Dock { side, columns, .. } => {
+            let mut left_to_right: Vec<&Column<PanelKind>> = columns.iter().collect();
+            if matches!(side, DockEdge::End) {
+                left_to_right.reverse();
+            }
+            let mut out: Option<Node<PanelKind>> = None;
+            for inner in left_to_right {
+                let next = stack(&inner.groups);
+                out = Some(match out {
+                    None => next,
+                    Some(first) => Node::split(Axis::X, SplitSize::Ratio(0.5), first, next),
+                });
+            }
+            out.unwrap_or_else(|| Node::tabs(Vec::new(), 0))
+        }
+        _ => unreachable!("the built-in workspaces carry no other node kinds"),
     }
 }
 
