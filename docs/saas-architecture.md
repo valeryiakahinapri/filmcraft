@@ -82,11 +82,14 @@ worker. This is a deliberate architectural commitment, not an accident of the cu
 
 ### 1.3 Data flow for the two core journeys
 
-**Upload and edit.** The browser asks the asset service for a presigned upload, PUTs the source
-directly to object storage, and records completion. The service enqueues a transcode job; the
-worker writes a 480p proxy and a content-addressed mezzanine, then marks the asset ready. The
-browser imports the proxy (cached in OPFS) and streams the source over `Range` when it needs full
-resolution. The project record points at the asset ids, never at URLs.
+**Upload and edit.** The browser asks the asset service to open an **upload session** (multipart),
+receives part URLs, and PUTs the parts directly to object storage with a client-side SHA-256 per
+part and for the whole file. The completion call carries the whole-file hash; the service verifies
+the parts it can and trusts the client hash only as a claim, never as proof. The service then
+enqueues a transcode job; the worker writes a 480p proxy and a content-addressed mezzanine, then
+marks the asset ready. The browser imports the proxy (cached in OPFS) and streams the source over
+`Range` when it needs full resolution. The project record points at the asset ids, never at URLs.
+An unfinished session has an abort and an incomplete-multipart lifecycle rule.
 
 **Render.** The browser posts the project document plus export settings and the asset-id →
 media-path map. The service validates the map against the workspace's assets, enqueues a render
@@ -119,14 +122,21 @@ never stores passwords.
   management, password reset, MFA, email verification and token rotation. Building that is a
   product in itself and a liability.
 - **Decision:** integrate an OIDC provider (a managed IdP, or a self-hosted one for the
-  self-hosted edition). The control plane accepts an access token (Bearer) or a session cookie
-  minted after an authorization-code flow, validates issuer/audience/expiry, and maps the subject
-  to a user row. API clients use client-credentials or device flows.
+  self-hosted edition). The control plane validates issuer, audience and expiry and maps the
+  subject to a user row. **For the editor itself use Authorization Code + PKCE with tokens held in
+  memory** (an OPFS refresh token is acceptable with the documented theft caveat), because the
+  editor is a static cross-origin iframe in the host-integration case and Safari ITP and Firefox
+  block third-party cookies — a session-cookie BFF silently loses authentication exactly there. A
+  BFF session is allowed only when the editor and the API are deployed same-site. API clients use
+  client-credentials or device flows and are **service accounts** with explicit workspace
+  membership; there is no user subject to map.
 - **Alternatives rejected:** owned accounts with password hashing (wrong risk profile for a small
-  team; loses MFA/SSO for free); per-tenant static tokens (no user identity, no audit).
+  team; loses MFA/SSO for free); per-tenant static tokens (no user identity, no audit); a
+  session-cookie-only BFF (breaks in cross-origin iframes).
 - **Consequences:** every route gains a middleware; the host page gains a login redirect; the
   self-hosted edition can point at any OIDC provider. The user table holds subject, email, name
-  and workspace memberships — no password hashes.
+  and workspace memberships — no password hashes. If a BFF is ever used, its CSRF and `SameSite`
+  rules must be written down.
 
 ### Decision 2 — Storage: S3-compatible object storage
 
@@ -137,14 +147,22 @@ proxies and the WASM.
   (gap G20). That caps durability, scale and bandwidth, and it puts large media through the API
   process.
 - **Decision:** store originals, proxies, mezzanines, renders and project packages in
-  S3-compatible storage. The browser uploads and downloads directly using presigned URLs (or a
-  CDN for public-ish proxies). The database stores bucket/key/etag/size, never the bytes.
+  S3-compatible storage, under a **tenant-scoped key layout** (`ws/{workspace_id}/{asset_id}/…`)
+  with credentials scoped to that prefix. The browser uploads and downloads directly using
+  presigned URLs, multipart for anything over a part size, and a CDN for proxies. The database
+  stores bucket/key/etag/size, never the bytes.
+- **Integrity:** the PoC computes `sha256-<hex>` server-side, which is **not** an S3 ETag (multipart
+  ETags are MD5 composites, and with presigned PUTs the service never sees the bytes). Replace the
+  assumption with a client-side streaming SHA-256 (the Rust side already depends on `sha2`) sent as
+  `content_sha256` on completion and per-part checksums during upload; the service treats it as a
+  claim unless it re-reads the object. Add an incomplete-multipart lifecycle rule and an abort
+  endpoint.
 - **Alternatives rejected:** a managed media service (fastest to start, but locks the transcode and
   render pipeline to one vendor); storing media in Postgres (size and backup cost); local disk with
   NFS (no durability story).
-- **Consequences:** the ETag-based proxy invalidation the PoC already implements maps onto S3 ETags;
-  the transcode and render workers need read/write credentials scoped to a workspace prefix; the
-  CDN needs signed URLs or cookie auth for private media.
+- **Consequences:** the transcode and render workers need read/write credentials scoped to a
+  workspace prefix; the CDN needs signed URLs or cookie auth for private media; the proxy
+  invalidation keys off content hashes, not S3 ETags.
 
 ### Decision 3 — Project unit: one project per workspace, folders optional
 
@@ -153,13 +171,21 @@ folders are a UI grouping, not an authorization boundary.
 
 - **Context:** the desktop app has a project file and a bin tree; a SaaS also needs list, search,
   quotas, sharing and billing units (gaps G13, G14, G16).
-- **Decision:** `projects(id, workspace_id, owner_id, name, schema_version, manifest_key,
-  thumbnail_key, created_at, updated_at, deleted_at)`. Bins live inside the project record. Shared
+- **Decision:** `projects(id, workspace_id, owner_id, name, schema_version, revision,
+  manifest_key, thumbnail_key, created_at, updated_at, deleted_at)`. Every save carries
+  `revision` and uses `If-Match`; a stale revision returns `409` with the server's current
+  revision, and the client decides to merge or fork. Bins live inside the project record. Shared
   links and ACLs attach to the project. Folders, if shipped, are labels on projects.
+- **Storage model:** keep per-record, content-addressed storage **server-side regardless of the
+  client format**. `.fcmod` is the interchange shape we want, but it is behind an experimental flag
+  upstream; the service must not depend on the client sending it. Store the records the client
+  sends, content-addressed, and build the manifest on the server.
 - **Alternatives rejected:** folder-as-container (makes ACLs and quotas awkward); no project
-  record at all (breaks cross-device resume and billing).
-- **Consequences:** the browser's open/save flow gains a project list and a server save; the
-  recovery journal stays local and is reconciled against the server record on open.
+  record at all (breaks cross-device resume and billing); last-writer-wins without a revision
+  (two tabs silently lose work).
+- **Consequences:** the browser's open/save flow gains a project list, a server save and a
+  conflict path; the recovery journal stays local and is reconciled against the server record on
+  open; the `revision` column is also what multi-tab locking needs.
 
 ### Decision 4 — Render pool: one shared queue with per-tenant fairness
 
@@ -169,11 +195,15 @@ limits; dedicated workers only for enterprise tiers.
 - **Context:** the PoC runs one job at a time on the API host (gap G22). A SaaS needs throughput,
   isolation and a cost model.
 - **Decision:** jobs are rows in Postgres (`SELECT … FOR UPDATE SKIP LOCKED`) or a Redis stream.
-  Each job carries `workspace_id`, `kind`, `priority`, `idempotency_key`, attempts and a deadline.
-  A dispatcher enforces a per-workspace concurrency cap and a global cap. Workers are stateless
-  containers that lease a job, run `filmcraft-cli`, and write the artifact to object storage.
+  Each job carries `workspace_id`, `kind`, `priority`, `idempotency_key`, attempts, a deadline and
+  a **lease** (`leased_until`, `worker_id`) with a heartbeat. A dispatcher enforces a per-workspace
+  concurrency cap and a global cap. Workers are stateless containers that lease a job, run
+  `filmcraft-cli`, write the artifact to a key derived from the job id, and renew the lease while
+  they run. **Cancellation is a flag the worker polls** (or a control channel); killing a container
+  without marking the job leaves a zombie, and an expired lease is what reclaims it.
 - **Alternatives rejected:** one worker per tenant (idle cost); in-process rendering (no
-  isolation, no scale); a managed queue only (fine, but keep the schema portable).
+  isolation, no scale); a managed queue only (fine, but keep the schema portable); relying on
+  process kill alone for cancellation (no lease, no recovery).
 - **Consequences:** the service needs a job-event stream (SSE or WebSocket) for the browser; the
   metering events come from job start/finish; a dead letter queue is part of the runbook.
 
@@ -195,16 +225,34 @@ PoC public; keep production auth, billing and tenant operations in a private ser
   implementation must stay small enough to maintain; the private service can move faster than the
   editor.
 
+### Decision 6 — Product name and marks
+
+**Status:** proposed. **Recommendation:** rename the hosted product and remove the ArtCraft marks
+before any public deployment.
+
+- **Context:** `docs/brand/LICENSE-brand.txt` is explicit: the ArtCraft name, wordmark and mark are
+  trademarks, not open source, and a distributed modified version must remove them and must not
+  call itself ArtCraft or present itself as an ArtCraft product. A hosted SaaS built on this fork is
+  such a version. The same applies to the domain, app-store listing and marketing.
+- **Decision:** choose a product name and domain that do not contain ArtCraft or FilmCraft marks
+  beyond the plain-text attribution the license allows ("based on FilmCraft by the ArtCraft team"),
+  replace the bundled marks, and keep an attribution page. Record the chosen name in an ADR so the
+  rename is a deliberate act, not a gradual drift.
+- **Consequences:** the icon, favicon, OG images and any co-branded pages need replacements; the
+  self-hosted edition must carry the same change if it is distributed.
+
 ## 3. Build order that follows from the decisions
 
 | Step | Deliverable | Depends on |
 |---|---|---|
 | 0 | WebGL2 fallback, API versioning, event stream, page origin policy | nothing (PLAN §7.2) |
-| 1 | Auth middleware + workspace/project tables + object storage for projects and assets | D1, D2, D3 |
-| 2 | Presigned upload, asset metadata, proxy transcode worker, job queue + events | D2, D4 |
+| 1 | Auth middleware + workspace/project tables + object storage for projects and assets + tenant-scoped logs and per-workspace caps | D1, D2, D3 |
+| 2 | Multipart upload sessions, asset metadata, proxy transcode worker, job queue + events | D2, D4 |
 | 3 | Server save/open with `.fcmod` manifests, version history, trash | D3, step 2 |
 | 4 | Metering, quotas, audit, encryption, retention, backups | D5, step 2 |
 | 5 | Comments/review links/presence | steps 1–3 |
+
+Rename the product and replace the marks (D6) before step 1 is publicly reachable.
 
 Each step ships behind a feature flag on the hosted page so the static editor keeps working for
 self-hosters who never configure a backend.

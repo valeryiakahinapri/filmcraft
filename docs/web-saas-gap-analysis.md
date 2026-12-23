@@ -75,7 +75,7 @@ Status legend: **yes** shipped and tested · **partial** shipped with a known li
 |---|---|---|
 | `window.filmcraft` control API | yes | `execute`, `request`, `commands`, `uiInspect`, `screenshot`, `inspect` |
 | Engine command parity with CLI/MCP | yes | Same registry and schemas; `createBridge()` headless session |
-| Import from files / URLs | yes | `importFiles`, `importUrl`, `openProject`; 512 MiB per file, 1 GiB per batch, 1024 files |
+| Import from files / URLs | partial | `importFiles`, `importUrl`, `openProject`; the **bridge** caps 512 MiB/file, 1 GiB/batch, 1,024 files, but the page `importFiles` path enforces no cap and `importUrl` buffers the whole URL |
 | Layout export/apply | yes | Versioned `filmcraft.ui-layout` profile, dock tree, floating geometry, validation |
 | Preview player | yes | `?player` mode, `player.load/play/pause/toggle/seek/state` |
 | Host mode | yes | `?host=parent`: host hands files in and takes saves back; 512 MiB open cap, 256 MiB project cap |
@@ -101,7 +101,8 @@ Status legend: **yes** shipped and tested · **partial** shipped with a known li
 | Quotas / billing | **no** | Only a global 10,000-asset cap and 8 GiB per upload |
 | Object storage | **no** | Local filesystem data directory |
 | Transcoding | **no** | Proxies must be uploaded; the service does not transcode |
-| Job durability | partial | A job that dies with the service is marked failed on next start; no persistent queue backend |
+| Job durability | partial | A job that dies with the service is marked failed on next start; no persistent queue backend, no lease/heartbeat |
+| Upload sessions | **no** | One-shot PUT; no multipart, no resume after a tab close or network loss, no abort/lifecycle rule |
 | Observability | **no** | No metrics, structured request logs, tracing or audit log |
 | Encryption at rest / in transit | **no** | HTTP on loopback; no TLS, no server-side encryption |
 | Backups / DR | **no** | Manifest backup file only (`assets.json.bak`) |
@@ -118,7 +119,8 @@ Upstream already carries the fallback: eframe's `wgpu` feature with a `?webgl` l
 `?cpu` escape hatch, and `index.html` reloads with WebGL2 when WebGPU fails to start. Porting this
 means reverting the `wgpu_no_default_features` choice, accepting a larger bundle, and re-measuring
 the size/latency trade-off. It is the first thing to do because every other web investment is worth
-less if the editor does not start.
+less if the editor does not start. **This is a targeted port of a few upstream files, not the whole
+upstream checkpoint** — it does not wait for the next release tag.
 
 **G2. No touch or small-screen story.**
 egui's web build handles pointer events, but the layout assumes a mouse and a desktop viewport. The
@@ -151,9 +153,11 @@ same-origin/cross-origin threat model and the test plan.
 **G6. No event stream.**
 Every host integration today polls. Jobs (export, proxy transcode, render), autosave, recovery,
 errors and undo/redo boundaries are invisible unless the host asks. A SaaS host needs push:
-`filmcraft.events()` returning an async iterator (or `EventTarget`) with typed events for
-`job.*`, `project.*`, `media.*`, `error`, `perf`. The engine already has the signals; this is a
-plumbing task with a high payoff for every integration.
+`filmcraft.events()` returning an async iterator with typed events for `job.*`, `project.*`,
+`media.*`, `error`, `perf`. **There is no engine emitter today**: `Session::pump_jobs` returns a bool
+and progress lives in atomics, so the stream must be synthesized by diffing job/autosave state once
+per `logic()` pass, with progress events coalesced. The contract (envelope, overflow, hidden-tab
+behaviour) is drafted in `web-api-contract-draft.md` §2.
 
 **G7. No API versioning or capability negotiation.**
 A host written against today's `window.filmcraft` has no way to ask "what version are you, what
@@ -168,11 +172,14 @@ TypeScript declaration set (from the command registry and the control schema) pl
 client with retries and event helpers. The `dcc-mcp` fork already wrote a typed browser SDK for its
 own use — the demand is real.
 
-**G9. No origin/auth policy for the page API.**
-Any script on the same origin can call `filmcraft.execute(...)`. For a hosted multi-tenant page
-that is unacceptable: a malicious third-party script (analytics, support widget) could issue engine
-commands. Add an origin allowlist plus a page token handed in by the host, and document the
-postMessage protocol for cross-origin embedding.
+**G9. No origin policy for the page API, and no CSP on the shipped host.**
+Any script on the same origin can call `filmcraft.execute(...)`, and `packaging/web/_headers`
+ships no Content-Security-Policy, so the static host is permissive. A same-origin script cannot be
+kept out by a token (it can read the token); the boundary is the origin, enforced by CSP plus a
+small host bridge. The right work is: ship a CSP in `_headers`/`HOSTING.md`, gate on it in the
+browser gate, and extend the **existing** `craft-web-host` protocol (`filmcraft:ready/open/save/
+dirty/failed`) with a request/reply method and an origin allowlist for cross-origin hosts — not a
+second protocol. Tokens are capabilities, not boundaries.
 
 **G10. Project and job lifecycle are not host-visible.**
 The host can open and save, but cannot list projects, see autosave state, observe job progress
@@ -283,6 +290,22 @@ user for a diagnostic bundle.
 but there is no audit of the full panel set, no keyboard-only editing story, and no screen-reader
 pass. Upstream fixed the header's icon-button roles this month; more of that work is needed.
 
+**G31. No multi-tab story.** Two tabs share one fixed OPFS recovery path
+(`recovery/snapshot.fcproj`) and overwrite each other every 5 s; there is no Web Lock, no leader
+tab, and no server revision to conflict on. A user who opens the same project twice silently loses
+the newer snapshot. Needs: a Web Lock per project, a leader tab that writes recovery, and the
+project `revision`/`If-Match` from the architecture doc.
+
+**G32. No upload sessions.** The cloud import is a single PUT. A 4 GB source that loses the tab or
+the network starts over; there is no multipart, no resume, no abort and no incomplete-multipart
+cleanup. Needs an upload-session resource (init → part URLs → complete/abort) with client-side
+per-part checksums.
+
+**G33. Brand and marks are not cleared for a hosted product.** `docs/brand/LICENSE-brand.txt`
+requires a distributed modified version to remove the ArtCraft marks and not present itself as an
+ArtCraft product. The hosted build is such a version: the name, domain, icon and marketing all need
+a decision before public deployment (architecture doc, Decision 6).
+
 ## 4. Triage
 
 Scoring: **impact** on the SaaS ambition (1–5), **effort** (S ≤ 1 week, M 1–4 weeks, L > 1 month),
@@ -290,7 +313,7 @@ Scoring: **impact** on the SaaS ambition (1–5), **effort** (S ≤ 1 week, M 1�
 
 | # | Gap | Impact | Effort | Depends on | Phase |
 |---|---|---|---|---|---|
-| G1 | WebGL2 fallback (`?webgl` / `?cpu`) | 5 | M | upstream port | 0 |
+| G1 | WebGL2 fallback (`?webgl` / `?cpu`) | 5 | M | targeted upstream port (not the checkpoint) | 0 |
 | G18 | Authentication + tenancy | 5 | L | design decision | 1 |
 | G19 | Authorization model (roles, ACLs) | 5 | M | G18 | 1 |
 | G20 | Object storage + presigned URLs + CDN | 5 | L | G18 | 1 |
@@ -302,9 +325,12 @@ Scoring: **impact** on the SaaS ambition (1–5), **effort** (S ≤ 1 week, M 1�
 | G6 | Event stream on the page API | 4 | M | — | 0 |
 | G7 | API version + capability negotiation | 4 | S | — | 0 |
 | G8 | Typed SDK / npm client | 4 | M | G7 | 2 |
+| G9 | Page origin policy + CSP on the shipped host | 4 | S | — | 0 |
+| G31 | Multi-tab locking (Web Locks, leader tab, revision) | 4 | M | G13 | 1 |
+| G32 | Upload sessions (multipart, resume, abort) | 4 | M | G20 | 1 |
+| G33 | Product name and marks clearance | 4 | S | decision | 1 |
 | G14 | Version history, trash, restore | 4 | M | G13 | 2 |
 | G3 | PWA / offline shell | 3 | M | G1 | 2 |
-| G9 | Page API origin/auth policy | 4 | S | — | 0 |
 | G15 | Shared asset library + metadata | 3 | M | G13, G20 | 2 |
 | G2 | Touch / small-screen story | 3 | L | PLAN §5.G | 3 |
 | G4 | Memory-pressure handling | 3 | M | — | 2 |
@@ -312,10 +338,12 @@ Scoring: **impact** on the SaaS ambition (1–5), **effort** (S ≤ 1 week, M 1�
 | G10 | Host-visible project/job lifecycle | 3 | S | G6 | 1 |
 | G16 | Templates / new-from-template | 3 | M | G13 | 3 |
 | G17 | Cloud-aware relink | 3 | M | G12, G20 | 2 |
-| G23 | Quotas, metering, billing hooks | 4 | M | G18, G22 | 3 |
-| G24 | Observability + audit log | 4 | M | G18 | 2 |
-| G25 | Encryption, retention, GDPR deletion | 4 | M | G20 | 3 |
-| G26 | Backup / DR runbook | 4 | M | G20 | 3 |
+| G23a | Hard per-workspace caps + egress alerts | 4 | S | G18 | 1 |
+| G23b | Metering and billing hooks | 4 | M | G18, G22 | 3 |
+| G24 | Tenant-scoped logs, metrics, audit | 4 | M | G18 | 1 |
+| G25a | TLS + encryption at rest | 4 | S | G20 | 1 |
+| G25b | Retention and GDPR deletion | 4 | M | G20 | 3 |
+| G26 | Backup / DR (versioning, PITR, restore drill) | 4 | M | G20 | 1 |
 | G27 | Collaboration (comments, review, presence) | 5 | L | G13, G18, G19 | 4 |
 | G28 | Hosted onboarding + demo project | 3 | S | G13 | 3 |
 | G29 | Crash/diagnostic reporting | 3 | S | G6 | 2 |
@@ -336,15 +364,20 @@ Scoring: **impact** on the SaaS ambition (1–5), **effort** (S ≤ 1 week, M 1�
 ## 5. Phased roadmap
 
 **Phase 0 — Reach and contract (2–3 weeks).** Port the WebGL2/`?cpu` fallback (G1), add API version
-negotiation (G7), the page event stream (G6) and the origin/auth policy for the page API (G9).
-Re-run the browser gate across Chrome, Firefox and Safari; publish the matrix in `docs/web.md`.
-Exit: the editor starts on every evergreen browser, and a host can integrate against a versioned,
-event-emitting API.
+negotiation (G7), the page event stream (G6), and the origin policy + CSP for the page API (G9).
+Extend the browser gate to assert the CSP header and to run the boot matrix on Chromium plus
+Playwright's Firefox and WebKit builds where the sandbox can install them; where it cannot, record a
+manual matrix in `docs/web.md` rather than claiming coverage.
+Exit: the editor boots with WebGPU disabled, the served page carries a CSP, and a host can integrate
+against a versioned, event-emitting API.
 
 **Phase 1 — Workspace MVP (6–8 weeks).** Pick the identity model (G18), add roles and ACLs (G19),
-move media to object storage with presigned URLs (G20), and add the server-side project record
-(G13) with list/create/rename/delete. Adopt schema v22 (G11). Exit: two users in two workspaces
-cannot see each other's projects or media; a project survives a browser restart.
+move media to object storage with presigned multipart URLs (G20, G32), and add the server-side
+project record (G13) with list/create/rename/delete and a `revision`/`If-Match` save (G31). Add
+hard per-workspace caps, tenant-scoped logs, TLS/encryption at rest and a backup/DR drill (G23a,
+G24, G25a, G26). Adopt schema v22 (G11). Clear the product name and marks (G33).
+Exit: two users in two workspaces cannot see each other's projects or media; a project survives a
+browser restart and a second tab; an interrupted upload resumes.
 
 **Phase 2 — Media pipeline and history (6–8 weeks).** Cloud transcode on upload (G21) with a
 durable queue (G22), project packages / `.fcmod` (G12), version history and trash (G14), the shared

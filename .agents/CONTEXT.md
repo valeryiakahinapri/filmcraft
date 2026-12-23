@@ -85,7 +85,7 @@ fork, so Gatekeeper needs an explicit first-launch open. Actions availability is
 account's billing status (it was disabled for a window around 2026-11-29 and re-enabled after).
 
 As of 2026-12-24 the fork's `origin/main` also carries the SaaS-readiness analyses:
-`docs/web-saas-gap-analysis.md` (30 gaps, four phases), `docs/upstream-port-plan.md` and
+`docs/web-saas-gap-analysis.md` (33 gaps, four phases), `docs/upstream-port-plan.md` and
 `docs/fork-survey.md`. Upstream has cut no release since `v0.21.1` (2026-12-07); its `main` is
 4,072 commits past our merge base and writes project schema **v22** while our build writes v19,
 so projects from an upstream desktop build are refused until the next checkpoint. The deployed

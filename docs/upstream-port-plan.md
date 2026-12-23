@@ -143,16 +143,37 @@ Our fork-only code sits in three places:
 3. **Engine/UI patches** — the layout, scrub-ladder, header and dock work in `crates/ui-egui` and
    `crates/engine`. Upstream's panel churn (9% of files) will conflict with our dock/header edits.
 
-### 3.2 Strategy — three lanes
+### 3.2 Strategy — three lanes and a prerequisite
 
-**Lane A: content checkpoints, not history rebases.** Upstream rewrites history; a `git rebase`
-of 4,072 commits is not a plan, it is a data-loss event. The proven method is the one used for
-v0.21.1: take a release tag's *content* as a diff (`git diff v0.21.0 v0.21.1 | git apply --3way`)
-on our base, resolve, test. It applied with zero conflicts on the right base. Keep doing that at
-each official release tag, and never merge `main` directly.
+**Lane 0 (prerequisite): drive the conflict surface to zero.** Measure it as *the number of
+upstream files the fork edits*. Today our cloud/host code lives inside upstream-owned files
+(`api.rs`, `fs.rs`, `host.rs`, `hostmode.rs`, `import.rs`, `lib.rs`, `opfs.rs`, `recovery.rs`),
+which is exactly where the next tag's diff lands. Move `cloud*`, `storage*`, `hostmode` and
+`fullscreen` into a crate or module that consumes `filmcraft-web` through the existing
+`post`/`set_context` hooks, so a checkpoint becomes "apply the diff, re-add our new files".
+Without this, every checkpoint pays the same conflict bill again.
+
+**Lane A: content checkpoints, not history rebases — with an abort criterion.** Upstream rewrites
+history; a `git rebase` of 4,072 commits is not a plan, it is a data-loss event. The method used for
+v0.21.1 — take a release tag's *content* as a diff (`git diff vPREV vNEW | git apply --3way`) —
+applied with zero conflicts, but that was an 11-file hotfix, not evidence for a 4,000-commit tag.
+Treat the next checkpoint as an experiment with a stop condition: if conflict resolution exceeds
+two working days, hard-reset the branch to the tag and maintain a **patch queue** of our changes
+instead of a merge. Record the outcome in §5 so the strategy is evidence-based after one round.
+
+Two dependencies the diff will drag along, whether we want them or not:
+
+- **craft-libs pins.** 32 crates are pinned to `a4db7995` and `craft-fcproj-format` — the owner of
+  `SCHEMA_VERSION` and the migrations — to a different rev, `33fb95c7`. A tag's diff rewrites these
+  pins wholesale, and schema v22 arrives *through* `craft-fcproj-format`, not as a filmcraft patch.
+  Add a pin-bump gate to every checkpoint: review the craft-libs delta separately, and never bump
+  `craft-fcproj-format` without running the project-file tests.
+- **Cherry-picked SHAs.** Lane B commits will arrive again inside the next tag's diff and
+  double-apply. Record every cherry-picked upstream SHA in §5 and exclude those patch-ids at apply
+time (`git apply --3way --exclude` is not enough; filter the diff or revert the duplicates first).
 
 **Lane B: cherry-pick high-value fixes between releases.** The upstream commits that matter most
-to us are small and self-contained. Candidates, in order:
+to us are small and self-contained. Candidates, in order (record each SHA in §5 when taken):
 
 | Change | Upstream reference | Why us | Risk |
 |---|---|---|---|
@@ -169,7 +190,7 @@ to us are small and self-contained. Candidates, in order:
 | H.264 High 4:2:2 / HEVC 4:2:2 decode | codecs | Browser media reach | Medium |
 | MKV export | export | Format parity | Low |
 | Project import (`file.import`) | engine | Template/reuse workflows | Medium |
-| `.fcmod` project folder | `crates/format/src/project_folder` | Cloud workspace primitive | High — large, experimental |
+| `.fcmod` project folder | `crates/format/src/project_folder` | Cloud workspace primitive | High — large, experimental; treat as interchange, not a dependency |
 
 **Lane C: converge the web/cloud design with upstream where it is heading.** The `.fcmod`
 project folder is the most important strategic signal in the survey: upstream is independently
@@ -217,25 +238,33 @@ checkpoint merge cheaper.
 
 ### 5.1 Next checkpoint: task list and estimates
 
+C0 comes first and is not optional: without it the checkpoint pays the full conflict bill again.
+
 Estimates are agent working days on this 4 GiB / 2 CPU sandbox (the wasm rebuild alone is ~1 h;
 the it-suite ~20 min per run). Order matters: each task's output is the next one's input.
 
 | # | Task | Estimate | Done when |
 |---|---|---|---|
+| C0 | Modularity: move `cloud*`, `storage*`, `hostmode`, `fullscreen` out of upstream-owned web files into new modules behind the existing hooks | 2–3 d | `git diff --name-only vPREV..vNEW` intersects our edits in zero upstream files |
 | C1 | Baseline: tag the current fork tip, record the deployed build hash, run it/web/engine suites and the browser gate; save the logs | 0.5 d | A baseline report exists in the round notes |
 | C2 | Fetch the new tag into the bare upstream clone; compute `--stat`/`--dirstat`; list the files that overlap our cloud/host modules | 0.5 d | The conflict forecast names files, not areas |
 | C3 | Branch `checkpoint/vX.Y.Z`; apply `git diff vPREV..vNEW \| git apply --3way` | 0.5 d | The tree applies or the conflicts are enumerated |
 | C4 | Resolve `apps/filmcraft-web` conflicts, keeping `cloud*`, `storage*`, `fullscreen`, `hostmode` intact; prefer moving our additions into new modules over editing upstream files | 2–3 d | `cargo check --target wasm32-unknown-unknown -p filmcraft-web` is clean |
 | C5 | Resolve `crates/ui-egui` panel/dock/header conflicts and `crates/engine` patch conflicts | 2–4 d | `cargo test -p filmcraft-ui-egui --lib` passes |
-| C6 | Adopt schema v22 and the `project_folder` design; if the full folder editor is too large, adopt the schema and add a read-only v22 opener with a clear error | 2–3 d | A v22 project opens or is refused with a precise message; file tests pass |
+| C6 | Adopt schema v22 and the `project_folder` design; if the full folder editor is too large, adopt the schema and add a read-only v22 opener with a clear error. Review the `craft-fcproj-format` pin bump separately | 2–3 d | A v22 project opens or is refused with a precise message; file tests pass |
 | C7 | Port WebGL2/`?webgl`/`?cpu` and the on-demand font pipeline if they are not already in the diff | 1–2 d | The editor starts with WebGPU disabled; fonts load on language switch |
 | C8 | Update the browser gate and any control-protocol client to send the `auth` frame first | 0.5 d | The gate is green against the new bundle |
 | C9 | Rebuild (release, `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16`), wasm-opt, Brotli; measure; deploy the preview | 1 d | New hash recorded; Brotli size within 10% of 12.2 MB or a documented reason |
 | C10 | Run every gate: it-suite, web tests, engine file tests, browser gate on Chrome/Firefox/Safari | 1–2 d | All green, or failures triaged as test debt vs regression |
 | C11 | Docs: `web.md`, `project-files.md`, `control-protocol.md`, PLAN/HANDOFF, checkpoint log | 0.5 d | The checkpoint log row is filled |
 
-Total: roughly 12–18 agent days, dominated by C4–C6. Do not start C3 without C1 and C2; a
-checkpoint without a baseline cannot tell a regression from pre-existing rot.
+Total: roughly 14–21 agent days including C0, dominated by C0, C4–C6. Do not start C3 without
+C0–C2; a checkpoint without a baseline cannot tell a regression from pre-existing rot, and a
+checkpoint without C0 pays the same conflicts twice.
+
+**Abort criterion:** if C4–C6 exceed two working days of conflict resolution, stop, hard-reset the
+branch to the tag, and switch to a patch queue (Lane A fallback). Write down which files forced the
+abort.
 
 ## 6. Risks
 

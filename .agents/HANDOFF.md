@@ -34,6 +34,26 @@ carries the SaaS-readiness program in §7 and the completed layout/performance r
 - `cargo check -p filmcraft-ui-egui -p filmcraft-web --target wasm32-unknown-unknown`: clean.
 - No product source changed this round (documents only), so the deployed bundle stands.
 
+## Peer review this round
+
+The SaaS documents were reviewed by a fresh-context agent. Its valid findings are folded in; the
+next session should not re-litigate them:
+
+- The page API already has a host bridge (`craft-web-host`, `filmcraft:ready/open/save/dirty/failed`,
+  same-origin parent). The contract now **extends** it with a request/reply method and an origin
+  allowlist instead of inventing a second protocol; a JavaScript CSP check is impossible, so the
+  gate asserts the CSP header instead (and `packaging/web/_headers` still needs one).
+- The PoC's `sha256-<hex>` is **not** an S3 ETag; with presigned PUTs the server never sees the
+  bytes. Uploads need client-side SHA-256, multipart sessions and an abort/lifecycle rule (G32).
+- There is no engine event emitter: `events()` must synthesize envelopes by diffing job state once
+  per `logic()` pass, with progress coalesced and an `events.reset` on overflow.
+- Schema v22 arrives through the `craft-fcproj-format` pin (`33fb95c7`), not a filmcraft patch;
+  the checkpoint plan now has a pin-bump gate and a modularity prerequisite (C0).
+- Multi-tab (G31) and upload sessions (G32) were missing gaps; both are Phase 1. Brand/marks
+  clearance (G33) is a real precondition for a public hosted build.
+- `docs/web.md` claimed the bridge import cap was 512 MiB in total; the code says 512 MiB per file,
+  1 GiB per batch. Fixed.
+
 ## Immediate seam for the next session
 
 0. **Backups**: GitHub `origin` is primary; the redundant mirror is

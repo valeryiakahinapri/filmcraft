@@ -295,7 +295,7 @@ const exported = await bridge.exportMedia({format: "wav", path: "review.wav"});
 const audio = bridge.readFile(exported.path); // Uint8Array
 ```
 
-For several files, `importFiles([{name, bytes}, ...])` returns the CLI-style `{items, errors, paths}` result. Each import call accepts up to 1024 files and at most 512 MiB of bytes in total.
+For several files, `importFiles([{name, bytes}, ...])` returns the CLI-style `{items, errors, paths}` result. Each import call accepts up to 1,024 files, 512 MiB per file and 1 GiB of bytes per batch.
 
 `registerFile(name, bytes)` gives callers a bridge-scoped virtual path for other file-based engine
 commands; `files()` and `readFile(path)` only expose files belonging to that bridge. `saveProject`

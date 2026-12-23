@@ -120,7 +120,7 @@ ETags/content hashes), not by filename alone. Revalidate versions before reuse, 
 storage quota/eviction, and make stale proxy invalidation explicit. A server-side transcode or
 headless render is a separate service feature; do not imply the static web package provides one.
 
-The SaaS gap analysis (30 gaps, four phases) lives in
+The SaaS gap analysis (33 gaps, four phases) lives in
 [docs/web-saas-gap-analysis.md](../../../docs/web-saas-gap-analysis.md); the program-level plan is
 `.agents/PLAN.md` §7. Read the gap analysis before proposing a cloud or workspace feature: the
 triage says what is already decided, what is deliberately deferred (wasm threads, browser HEVC

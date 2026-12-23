@@ -10,7 +10,7 @@ The layout/performance rounds (§0–§6) are done or deferred as recorded above
 the program the fork exists for: turning the browser build into a hosted product. Three analysis
 documents were produced this round and are the source of truth for this section:
 
-- [`docs/web-saas-gap-analysis.md`](../docs/web-saas-gap-analysis.md) — 30 gaps across runtime
+- [`docs/web-saas-gap-analysis.md`](../docs/web-saas-gap-analysis.md) — 33 gaps across runtime
   reach, bridge integration, data/workspace and the SaaS platform, triaged into four phases.
 - [`docs/upstream-port-plan.md`](../docs/upstream-port-plan.md) — upstream is 4,072 commits past
   our merge base; the themes, the conflict map and the per-tag runbook.
@@ -25,6 +25,13 @@ documents were produced this round and are the source of truth for this section:
 3. **Project unit**: one project per workspace vs a folder tree.
 4. **Render pool**: shared queue with per-tenant fairness vs dedicated workers.
 5. **Open-source boundary**: which backend parts stay public.
+6. **Product name and marks**: `docs/brand/LICENSE-brand.txt` requires a distributed modified
+   version to remove the ArtCraft marks and not present itself as an ArtCraft product; the hosted
+   build needs a name, domain and icon decision before it is publicly reachable.
+
+All six are drafted as ADR-ready blocks in
+[`docs/saas-architecture.md`](../docs/saas-architecture.md) and were peer-reviewed this round
+(the review's findings are folded into the documents).
 
 ### 7.2 Phase 0 — reach and contract (next session's scope)
 
@@ -42,9 +49,12 @@ and the test plan) is drafted in
 
 ### 7.3 Phase 1 — workspace MVP
 
-Authentication and tenancy (G18), roles and ACLs (G19), object storage with presigned URLs (G20),
-the server-side project record (G13), schema v22 adoption at the next upstream checkpoint (G11),
-host-visible project/job lifecycle (G10).
+Authentication and tenancy (G18), roles and ACLs (G19), object storage with presigned multipart
+URLs (G20) and upload sessions (G32), the server-side project record (G13) with a
+`revision`/`If-Match` save and multi-tab locking (G31), hard per-workspace caps and tenant-scoped
+logs (G23a, G24), TLS/encryption at rest and a backup/DR drill (G25a, G26), schema v22 adoption at
+the next upstream checkpoint (G11), host-visible project/job lifecycle (G10), and the product name
+and marks clearance (G33).
 
 ### 7.4 Phase 2 — media pipeline and history
 
@@ -85,8 +95,8 @@ WebGL2/font work. Cherry-pick between tags only the items listed in
 
 ## 1. Upstream checkpoint: the v0.21.1 release hotfix — LANDED
 
-Upstream rewrote its history after our v0.21.0 merge (`2dcb75e50`), so `upstream/main` is 4076
-commits past our merge base (~150/day) — a rebase of the whole fork, not a checkpoint. The latest
+Upstream rewrote its history after our v0.21.0 merge (`2dcb75e50`), so `upstream/main` is 4,072
+commits past our merge base — a rebase of the whole fork, not a checkpoint. The latest
 release tag, `v0.21.1` (hotfix for #5568), differs from `v0.21.0` by 11 files (+344/−65): media and
 proxy paths stored relative to the project file and resolved back through a `FindMedia` policy,
 `Project::saved_media_paths`, an `autosave.media.findMedia` preference, and the file tests that
