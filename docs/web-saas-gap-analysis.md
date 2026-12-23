@@ -351,8 +351,9 @@ Scoring: **impact** on the SaaS ambition (1–5), **effort** (S ≤ 1 week, M 1�
 
 ### What is deliberately not in the plan
 
-- **Wasm threads.** A threaded build needs a nightly `build-std` toolchain, cross-origin isolation
-  headers on every host, and a second artifact to validate. The single-threaded cooperative pump is
+- **Wasm threads.** A threaded build needs a nightly `build-std` toolchain (re-check whether stable Rust
+  supports wasm atomics before relying on this), cross-origin isolation headers on every host, and
+  a second artifact to validate. The single-threaded cooperative pump is
   now well-tuned; revisit only after profiling shows the UI thread is the ceiling in production.
 - **HEVC/AV1 encoding in the browser.** No browser ships a reliable encoder; the cloud render path
   is the answer.
