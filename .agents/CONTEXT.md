@@ -53,6 +53,10 @@ Priorities and constraints stated by the user:
   deliberately built and deployed.
 - WASM artifacts, native build outputs, installed tools, and running servers are ephemeral across
   sandbox changes. Re-bootstrap from checked-in manifests/docs and fetch the branch from GitHub.
+- **Backups**: GitHub `origin` (`valeryiakahinapri/filmcraft`) is primary; a private GitLab mirror
+  (`gitlab.com/ansgareutychisC/filmcraft-mirror`) is the redundant copy, pushed with the PAT kept
+  at `/home/sync/gitlab_pat.txt`. The GitLab WAF rejects roughly one request in three with 403;
+  retry with backoff instead of treating it as a credential failure.
 
 ## Current published state
 

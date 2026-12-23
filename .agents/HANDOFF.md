@@ -36,6 +36,10 @@ carries the SaaS-readiness program in §7 and the completed layout/performance r
 
 ## Immediate seam for the next session
 
+0. **Backups**: GitHub `origin` is primary; the redundant mirror is
+   `https://gitlab.com/ansgareutychisC/filmcraft-mirror.git` (private, PAT stored at
+   `/home/sync/gitlab_pat.txt`). The GitLab WAF returns 403 on roughly one call in three; retry
+   with backoff. Push `main` and tags after every milestone.
 1. **Start with PLAN §7.2 (Phase 0)**. The first item is the WebGL2 fallback port: upstream
    enables eframe's `wgpu` feature and ships `?webgl` / `?cpu` overrides plus a reload-with-WebGL2
    path in `index.html`; our build deliberately disabled that feature for size

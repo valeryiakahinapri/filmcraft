@@ -35,7 +35,11 @@ bucket is almost entirely proxy/cache/storage work, not a service.
   an envelope/view/inventory record, incremental crash-recovery checkpoints, auto-save versions in
   `Auto-Save/`, an `--experimental-project-folders` flag, and a native `project_folder` example that
   packs/unpacks/inspects/rescues. This is the same design a cloud workspace needs: per-record
-  writes, content addressing, cheap diffs, partial recovery.
+  writes, content addressing, cheap diffs, partial recovery. **Size:** ~2,900 lines across ten
+  files in `crates/format/src/project_folder/` (`editor.rs` 835, `retention.rs` 561,
+  `recovery.rs` 335, `checkpoint.rs` 269, `revisions.rs` 235, `mod.rs` 234, plus four small
+  modules) and three integration test files (`folder_retention`, `folder_session`,
+  `project_folder`).
 - **Project import**: `file.import {paths: ["source.fcproj"], bin?}` brings another project's bins,
   items and sequences into the current one, referencing media in place and listing missing media.
   One undo step. The CLI form is `filmcraft-cli --project destination.fcproj --save import source.fcproj`.
@@ -73,7 +77,13 @@ Upstream changed 24 files (+1,108/−675) in `apps/filmcraft-web`:
 
 - **WebGL2 fallback**: eframe's `wgpu` feature is enabled (we deliberately disabled it for size);
   `?webgl` forces WebGL2, `?cpu` forces the CPU compositor, and `index.html` reloads with WebGL2
-  when WebGPU is present but fails to start. This is the single most valuable web port for us.
+  when WebGPU is present but fails to start (the retry logic is at `index.html:83-85` in the
+  0.21.1 web bundle). This is the single most valuable web port for us.
+  **Measured cost**: upstream's 0.21.1 web bundle is a **69,985,540-byte WASM** (gzip 23.4 MB)
+  against our **53,914,820-byte** build (Brotli 12.2 MB). Most of the difference is bundled fonts
+  (the zip carries OFL notices for CJK, Devanagari, Georgian, Hebrew, Arabic, Nanum Gothic,
+  Biz UD and Shippori faces), not the glow backend — so a glow-only port should be measured on
+  its own before assuming the full +16 MB.
 - **On-demand fonts**: `fonts.rs` fetches craft-fonts interface faces from `fonts/ui/` with
   SHA-256 Subresource Integrity; the Simplified Chinese face is a separate asset
   (`filmcraft-cjk-sc.otf`) fetched when Chinese is chosen; Indic and script fallbacks are served
