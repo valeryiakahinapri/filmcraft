@@ -4,6 +4,66 @@ This is the working plan for the current round. It records the decisions already
 that was built, what landed and what is deliberately deferred to the next round, in the user's own
 numbering. `HANDOFF.md` carries the session seam; this file carries *what* was built and *why*.
 
+## 7. Next phase: SaaS readiness (opened 2026-12-24)
+
+The layout/performance rounds (§0–§6) are done or deferred as recorded above. The next phase is
+the program the fork exists for: turning the browser build into a hosted product. Three analysis
+documents were produced this round and are the source of truth for this section:
+
+- [`docs/web-saas-gap-analysis.md`](../docs/web-saas-gap-analysis.md) — 30 gaps across runtime
+  reach, bridge integration, data/workspace and the SaaS platform, triaged into four phases.
+- [`docs/upstream-port-plan.md`](../docs/upstream-port-plan.md) — upstream is 4,072 commits past
+  our merge base; the themes, the conflict map and the per-tag runbook.
+- [`docs/fork-survey.md`](../docs/fork-survey.md) — 1,364 of 7,956 forks scanned; packaging and
+  mobile ports, no SaaS work to lift.
+
+### 7.1 Decisions still open (block Phase 1)
+
+1. **Identity**: external OIDC IdP (recommended) vs owned accounts. Write an ADR before any
+   service code.
+2. **Storage**: S3-compatible object storage vs a managed media service.
+3. **Project unit**: one project per workspace vs a folder tree.
+4. **Render pool**: shared queue with per-tenant fairness vs dedicated workers.
+5. **Open-source boundary**: which backend parts stay public.
+
+### 7.2 Phase 0 — reach and contract (next session's scope)
+
+| ID | Work | Exit criterion |
+|---|---|---|
+| P0.1 | Port upstream's WebGL2 fallback (`?webgl`, `?cpu`) and re-measure the bundle | Editor starts on Chrome, Firefox and Safari; Brotli size within 10% of 12.2 MB |
+| P0.2 | API version + capability negotiation (`filmcraft.info({api:true})`) | A host can ask for the method list and version |
+| P0.3 | Page event stream (`filmcraft.events()`) for jobs, autosave, errors | The browser gate can await a job event instead of polling |
+| P0.4 | Origin/auth policy for the page API | A cross-origin or untokenized caller is rejected |
+| P0.5 | Expose scrub p95 and audio underruns to the page | The gate's two unprobed assertions run |
+
+### 7.3 Phase 1 — workspace MVP
+
+Authentication and tenancy (G18), roles and ACLs (G19), object storage with presigned URLs (G20),
+the server-side project record (G13), schema v22 adoption at the next upstream checkpoint (G11),
+host-visible project/job lifecycle (G10).
+
+### 7.4 Phase 2 — media pipeline and history
+
+Cloud transcode on upload (G21) with a durable queue (G22), project packages as `.fcmod` + media
+(G12), version history/trash/restore (G14), shared asset library (G15), cloud-aware relink (G17),
+observability and audit (G24), diagnostics (G29), PWA shell (G3), memory pressure (G4).
+
+### 7.5 Phase 3 — sell it
+
+Quotas and metering (G23), encryption/retention/GDPR (G25), backup and DR (G26), hosted onboarding
+and templates (G28, G16), accessibility (G30), on-demand fonts (G5).
+
+### 7.6 Phase 4 — collaborate
+
+Comments, review links, presence and conflict resolution (G27); touch polish (G2).
+
+### 7.7 Upstream checkpoints (running workstream)
+
+Adopt each official release tag as a content diff, never a history merge. The next checkpoint is
+expected to bring schema v22, the `.fcmod` project folder, the control auth handshake and the
+WebGL2/font work. Cherry-pick between tags only the items listed in
+`docs/upstream-port-plan.md` §3.2, each with its own justification.
+
 ## 0. The user's seven layout items — status
 
 1. **Bottom mode bar**: bigger icons + instant hover + the restored layout dropdown + persistence —

@@ -7,6 +7,9 @@ the [handoff](HANDOFF.md), and broad product plans belong in the repository's ro
 
 FilmCraft is a Rust-native video editor with a browser/WASM build. The user wants the browser app
 and JavaScript bridge to be first-class, including cloud-stored media and a realistic hosted demo.
+The stated ambition is a **SaaS offering, not only a local desktop build**; the web build, its
+data/file/workspace seams and the hosted backend are therefore first-class product surfaces, not
+demos.
 Priorities and constraints stated by the user:
 
 - Keep the JS bridge as close to CLI parity as browser capabilities allow. Expose operations that
@@ -76,6 +79,13 @@ remain under `packaging/web/` for history. The fork's
 them as a GitHub release with the workflow's own token — no Apple certificate exists on the
 fork, so Gatekeeper needs an explicit first-launch open. Actions availability is subject to the
 account's billing status (it was disabled for a window around 2026-11-29 and re-enabled after).
+
+As of 2026-12-24 the fork's `origin/main` also carries the SaaS-readiness analyses:
+`docs/web-saas-gap-analysis.md` (30 gaps, four phases), `docs/upstream-port-plan.md` and
+`docs/fork-survey.md`. Upstream has cut no release since `v0.21.1` (2026-12-07); its `main` is
+4,072 commits past our merge base and writes project schema **v22** while our build writes v19,
+so projects from an upstream desktop build are refused until the next checkpoint. The deployed
+preview bundle is `cb94057c94b23675` (WASM 53.9 MB, Brotli 12.2 MB).
 
 The release pipeline applies Binaryen `-O2` after wasm-bindgen when available. The size
 reduction combines WebGPU-only dependencies and omission of optional Noto Serif in the browser;
