@@ -78,6 +78,112 @@ expected to bring schema v22, the `.fcmod` project folder, the control auth hand
 WebGL2/font work. Cherry-pick between tags only the items listed in
 `docs/upstream-port-plan.md` §3.2, each with its own justification.
 
+## 8. Testing-feedback round (2026-12-25) — the next build round's scope
+
+The user tested the deployed build (`cb94057c`) and filed six items. Each was investigated in the
+code this round; the findings below are the spec the build round implements. F1–F3 and F6 are one
+workstream (the header/dock surface), F4–F5 one workstream (scrub performance), and both feed the
+Phase 0 items in §7.2 (F4/F5 need the P0.5 perf counters; F6 is the data-driven half of P0.1–P0.4
+iteration).
+
+### F1 — the header stage hint doubles up and overlaps
+
+- **Found**: `crates/ui-egui/src/header.rs:122-128` paints the hovered stage's name under the bar
+  on its own `Order::Tooltip` layer the same frame, *and* the buttons' `on_hover_text`
+  (`header.rs:95`) still fires the ordinary delayed tooltip — two tooltips, one of them painted
+  over the dock content below the header.
+- **Work**: remove our own painted hint entirely (keep the same-frame hover *tint* on the button
+  and the accessible name); the stock tooltip is the only hint. Update the kittest tests that
+  pinned the chip (the hover-hint test) and the header docs. (S)
+
+### F2 — presets must show exactly their panels
+
+- **Found**: switching a stage calls `set_workspace` (`app/window.rs:87`), which applies
+  `saved_docking(&self.workspaces, name)` — the user's **saved** entry when one exists, else the
+  built-in. Saved entries accumulate every panel the user opened (they are written by
+  `remember_layout` at exit and by the popup's Save Changes), so stages re-open with clutter
+  instead of their canonical layout.
+- **Work**: the header's built-in stages apply the **canonical built-in tree every time**
+  (a user's own workspaces and the popup's Save Changes still persist; "Reset to Saved Layout"
+  stays the escape hatch). Then audit **every** preset definition in `dock.rs::workspace_root` —
+  Assembly, Color, Effects, Audio, Captions and Graphics, Script, Vertical, All Panels and Edit —
+  for the panel set it shows, *including the center groups* (Source/Program columns, bottom strip),
+  not only the left dock. Add a per-preset test: apply, then `visible_panels()` equals the
+  definition's set. (M)
+
+### F3 — the Edit preset: no left column, a bigger Program
+
+- **Work**: in the Edit workspace, remove the end dock column entirely (not the folded rail) and
+  give the center room to the Program monitor — the bin column belongs to the Import/Assembly
+  flows. Tune the Source/Program split against measured rects at 1440×900 and 1280×800 once F2's
+  apply path is deterministic; keep Source a tab away (the current design's intent) rather than
+  removed. Wire the ratios through the panel-sizing work (§5.E `DockContent::limits`). (M with
+  F2; measure after applying)
+
+### F4 — Source-monitor scrub is slow (and the scrub audit)
+
+- **Found — the root cause**: the web's scrub gating is **Program-only**. `monitor.rs:44`
+  (`web_scrubbing = wasm && which == Program && app.scrubbing()`), the scrub-preview path
+  (`monitor.rs:54`) and the request throttle (`monitor.rs:63`) all exclude `Which::Source`, so a
+  Source drag decodes full-resolution frames at full rate with no ladder, no proxy, no budget —
+  the exact path the Program round fixed.
+- **Work**: extend the gate, the cost-following ladder and the request interval to `Which::Source`;
+  scrub previews for Source need per-item cache keys (the current scrub-preview keys are the
+  sequence's — the frames.rs key must carry the view/item, or a Source drag collides with the
+  Program's previews). Then audit **every** scrub/playback surface for the same blindness:
+  the Reference Monitor, the Timeline ruler and lanes (already latched), dragged timecodes, the
+  Effect Controls lanes, and any hover-scrub in the Project/Media Browser panels. Gate probe
+  coverage: scrub p95 per surface (needs P0.5's exposed counters). (M, the marquee perf item)
+
+### F5 — scrub audio: measure, then restore if cheap
+
+- **Found**: scrub audio is disabled wholesale on wasm — `scrub.rs`'s tick gets
+  `!cfg!(target_arch = "wasm32")` as its "allowed" flag, overriding the user preference
+  (`audio.scrubAudio`, Shift+S). The grain is 0.08 s; the cost is the decode+mix per move, and the
+  480p proxies carry audio, so when a proxy is attached the grain is cheap.
+- **Work**: measure first, with the P0.5 gate probes, on a 1080p H.264+AAC clip: scrub p95 with
+  the flag on vs off, with a proxy attached and without. Decision rule: if scrub-audio raises the
+  scrub p95 by less than ~25% with a proxy attached, restore it behind the existing preference
+  (default on) whenever the scrubbed view reads a proxy; keep the disable only for proxy-less
+  sources if that measures expensive. Do not restore blind. (S to measure, S/M to wire)
+
+### F6 — data-driven app state: no recompiles to iterate
+
+- **Goal**: everything we keep tweaking — workspaces, panel layouts, the ratios in F3, theme and
+  tuning knobs — is data supplied at runtime.
+- **Work, in three layers**:
+  1. **Presets as data**: move `dock.rs::workspace_root`'s built-in trees from code into a JSON
+     resource loaded at boot, with a debug override (`?workspaces=<url>` or a localStorage key)
+     so a layout iteration is a file change, not a rebuild. Validation reuses the layout-preset
+     schema already in `dock.rs`.
+  2. **The live apply loop**: `filmcraft.applyLayout` already applies full trees at runtime — wire
+     it into the browser gate and a small dev harness (a page or console snippet) so F2/F3 tuning
+     happens in the browser against the deployed build.
+  3. **Tuning knobs as settings**: enumerate what the last rounds kept recompiling for (panel
+     ratios, scrub ladder rungs and thresholds, pump budgets, theme tokens) and expose them via
+     the existing `ui.set`/preferences surface, so the values move without a build. (M–L; start
+     with 1 and 2 — they unblock F2/F3 immediately)
+
+### From the local-media design — Phase 2 additions
+
+The design in [`docs/local-media-access.md`](../docs/local-media-access.md) adds to Phase 2:
+the `local_cache.rs` module with the OPFS and directory backends (L1), the alias-table migration
+(L2), provenance for every `fs.rs` entry (L3), tier-aware eviction and `auto` import routing (L4),
+streaming prefetch writes via `createWritable` (L5), both-tier `storage.info()` (L6), the gate's
+directory smoke test (L7) and the `docs/web.md` rewrite (L8). The revision hash reuses the upload
+session's SHA-256 (G32), and the side-table carries `workspace_id` so tenant purge stays possible.
+
+### From the fork deep dive — new adopt items
+
+[`docs/fork-survey.md`](../docs/fork-survey.md) §5 records the full result; the items that join
+the plan: `readFileChunk` on the page API (S, bypasses the 256 MiB read cap for hosts), persistent
+named projects + OPFS disk exports with chunked readback (M–L, the "reload and continue" SaaS
+UX), the deployment packaging list (headers in the zip, dual-source verification,
+`versions.json`, header smoke tests — all S), and a **dedicated code-read of
+`neelsatyavolu/filmcraft-infocus`** (team-editing cloud client, 53 commits ahead) and
+**`JMB702/filmcraft`** (review-links web app, 90 ahead) before Phase 1's design is finalized —
+they are the only forks in the ecosystem that already build parts of our roadmap.
+
 ## 0. The user's seven layout items — status
 
 1. **Bottom mode bar**: bigger icons + instant hover + the restored layout dropdown + persistence —

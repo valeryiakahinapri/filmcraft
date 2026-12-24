@@ -12,6 +12,16 @@ data/file/workspace seams and the hosted backend are therefore first-class produ
 demos.
 Priorities and constraints stated by the user:
 
+- **The cloud backend's media model** (user-provided, 2026-12-25, and the basis of
+  `docs/local-media-access.md`): media are immutable objects under revision stacks. An uploaded
+  mp4 is one version, never edited in place. Generated media is one asset per take (a re-roll is
+  a new asset). All editor edits are non-destructive and applied at runtime on top of the raw
+  footage — nothing is baked. If an edit chain ever runs too deep for runtime application, the
+  caching decision belongs to the rest of the cloud backend, mostly outside FilmCraft. The
+  editor's caches therefore key by content/revision, never by user filename.
+- **Feedback-loop style**: the user tests the deployed preview build and files numbered feedback
+  items per round (PLAN §8 collects the 2026-12-25 set). Anything we keep tweaking should become
+  runtime data, not a recompile (workspaces, panel layouts, tuning knobs).
 - Keep the JS bridge as close to CLI parity as browser capabilities allow. Expose operations that
   can be exposed; clearly distinguish browser limits rather than silently omitting behavior.
 - Build and test both WASM and native Linux headless paths. Do not spend scope on a desktop GUI.

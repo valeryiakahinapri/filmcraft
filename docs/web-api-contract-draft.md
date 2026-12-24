@@ -181,3 +181,10 @@ asserts it.
 4. Multi-tab: two tabs share one OPFS `recovery/snapshot.fcproj` path today and overwrite each other
    every 5 s. Is a Web Lock per project with a leader tab in scope for Phase 0 or Phase 1?
    Recommendation: Phase 1, but design the event `sessionId` now so a host can tell tabs apart.
+5. **Revision-checked `execute` (CAS)**: the `dcc-mcp` SDK builds optimistic concurrency out of
+   before/after `project.inspect` snapshots and explicitly calls it "not atomic" because the page
+   API has no compare-and-exchange. Should `execute` accept an optional `expectedRevision` (from
+   `project.inspect` or a `project.changed` event) and reject with `REVISION_CHANGED` when the
+   document moved under the caller? Recommendation: yes in Phase 0 — it is small, it closes the
+   single most documented integration workaround in the ecosystem, and it composes with
+   `project.changed` events.
