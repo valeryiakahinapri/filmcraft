@@ -78,6 +78,8 @@ filmcraft fork:true                       # by stars
 repo:storytold/filmcraft is:pr is:merged merged:LO..HI   # PR titles, <=1000/window
 ```
 
-The helper scripts live in `/home/z/my-project/scripts/` (`gh_api.py`, `upstream_survey.py`,
-`upstream_analysis.py`, `upstream_prs.py`, `fork_survey.py`, `fork_details.py`); they cache
-responses in `/tmp/gh-cache` and read the token from the local git remote without printing it.
+Committed helpers: `scripts/survey/gh_api.py` (token from the local git remote, never printed;
+caches responses in `/tmp/gh-cache`) and `scripts/survey/fork_scan.py` (enumerate + classify +
+divergence). The December-25 deep dive added the divergence rule: a fork is a *real fork* when
+`compare main...owner:branch` reports `ahead_by > 0`; README claims mean nothing (of 1,200
+enumerated, 58 ran ahead — the interesting ones are listed in fork-survey.md §5.2).

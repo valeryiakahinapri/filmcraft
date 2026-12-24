@@ -3,8 +3,8 @@
 *Survey date: 2026-12-24. Population: `storytold/filmcraft` reports **7,956 forks** and 20,265
 stars. We enumerated **1,364 forks** (the top 500 by stars plus every fork pushed since
 2026-11-01), classified them by description and topics, and inspected 13 in detail (README,
-branches, recent commits, upstream divergence). Raw counts are in the survey scripts under
-`/home/z/my-project/scripts/` (not part of the repo).*
+branches, recent commits, upstream divergence). The helper scripts live in the repo at
+[`scripts/survey/`](../scripts/survey/).*
 
 ## 1. The short answer
 
@@ -144,6 +144,98 @@ filmcraft fork:true                          sort=stars
 filmcraft fork:true web in:description
 ```
 
-The survey scripts (`fork_survey.py`, `fork_details.py`) are in `/home/z/my-project/scripts/`;
-they cache GitHub responses under `/tmp/gh-cache` and never print the token they read from the
-local git remote.
+Committed helpers: [`scripts/survey/gh_api.py`](../scripts/survey/gh_api.py) (token from the
+local git remote, never printed; caches responses under `/tmp/gh-cache`) and
+[`scripts/survey/fork_scan.py`](../scripts/survey/fork_scan.py) (enumerate, classify, and ask
+the compare API which forks actually run ahead of upstream).
+
+## 5. Deep dive (2026-12-25)
+
+Three sub-agents divided the survey: deployment/self-hosting, modified web builds, and AI/agent
+integrations. What follows is the distilled result; the actionable items are linked from
+[`.agents/PLAN.md`](../.agents/PLAN.md) §8.
+
+### 5.1 Deployment and self-hosting — the adopt list
+
+Ranked, each with its source:
+
+1. **Ship `_headers`, `.htaccess` and `HOSTING.md` inside every release zip** (vibeclones carries
+   upstream's own per-version). Makes any host correct: wasm MIME, the immutable/`no-cache`
+   split, the secure-context note. (S)
+2. **Cross-checked release verification**: require the GitHub asset digest **and** the release's
+   `SHA256SUMS.txt` to agree, refuse otherwise (AurelioB `ops.rs`, sbuchweitz `update.py`).
+   Portable into our packaging scripts. (S)
+3. **Root `versions.json` + `latest/` redirect stub** (vibeclones): stable URLs and a
+   machine-readable version history on plain static hosting. (S)
+4. **Hash-URL cache map + dotfile 404 + `absolute_redirect off`** nginx conf
+   (sbuchweitz `nginx/default.conf`) as a ready self-host snippet next to our HOSTING.md. (S)
+5. **Chunked-gzip wasm with a `fetch` shim for GitHub Pages' 100 MB limit** (Milanista86
+   `build_cloud_hub.py`): >20 MB wasm is gzip-split into 18 MB parts and reassembled in a
+   `ReadableStream` → `DecompressionStream`, so the loader is unmodified. Only needed if our
+   bundle outgrows Pages. (M)
+6. **Header smoke tests against the actual served files** (sbuchweitz `tests/smoke.sh`): status,
+   MIME, encoding, cache-control asserted per file, run read-only + cap-drop. Extend
+   `deploy-preview.sh` with this. (S)
+7. **Install-time precompression + version-staged activation** (AurelioB `precompress.rs`,
+   symlink-swap `current`, `keep_recently_used` so open tabs never break). Relevant the day we
+   self-host updates. (M)
+8. **Retention with a reason ledger** (vibeclones `mirror.sh`: unpacked ≈ 2.4× zip, drop oldest
+   versions until under cap, record every decision). Prevents an artifacts repo silently filling
+   static hosts. (S)
+
+Not worth adopting: linuxserver/docker-craft-apps is a remote-desktop container running native
+debs — wrong architecture for a wasm app; daemonless/crafting-apps is port-per-app with `:latest`
+refs.
+
+### 5.2 Modified web builds — new divergent forks found
+
+The December landscape scan (1,200 forks enumerated, **58 with commits ahead of upstream**) found
+real product forks the first pass missed. Highest relevance to our SaaS agenda:
+
+- **`neelsatyavolu/filmcraft-infocus`** (53 ahead): a cloud client ("InFocus Drive") with team
+  editing — sequence locks, project split/merge, a **local media cache with on-demand downloads
+  and proxies**, presence and invites. This is the closest thing in the ecosystem to our Phase 1–2
+  and needs a dedicated code-read next round (MIT/Apache-licensed: techniques are portable with
+  attribution; verify license headers before copying anything).
+- **`JMB702/filmcraft`** (90 ahead): `.prproj` import, auto-relink, a live-edit socket, and a
+  **review-links web app** (`apps/filmcraft-review-web`) — a hosted review page where comments
+  become markers, with a mobile layout. That is our G27 (collaboration) sketched by someone else;
+  mine it for the comment→marker model.
+- **`elzuzu/filmcraft-web-app`** (compiled distribution, closed source — patterns only, no code):
+  the `.fcpack` portable package is a single file with per-asset SHA-256 checks, sequence
+  manifests with gaps preserved, `collect` (copy) and `consolidate` (re-encode) modes, A/B
+  recovery slots, `media-v2/` OPFS layout, Web-Locks multi-tab ownership, persistent named
+  projects, OPFS "disk exports" with a spool and chunked readback, and per-format indexed
+  (random-access) imports for WAV/AIFF/FLAC/MP3/M4A. Our G12 (project package) and G31
+  (multi-tab) should match or beat this UX.
+- **`Suri-jpg/filmcraft`** (37 ahead): an Android tablet port with SAF storage access, a touch
+  HUD/radial menu and S-Pen support — the best touch-gesture reference for G2.
+- **`hoshima-ut/cutset`** (131 ahead): UX polish, a command palette, a Home screen — the command
+  palette is a small, high-value web UX idea.
+- **`Madsonk/filmcraft`** (115 ahead): an extension host with seven AI extensions and a Resources
+  browser with audio previews and drag-drop assets — a UI pattern reference for our asset library
+  (G15).
+
+Reimplement list (clean-room) for the hosted build, ranked: the `.fcpack` package (M–L, our G12),
+WebGL2/CPU fallback (S–M, our P0.1), indexed audio imports starting with WAV/AIFF (S–M),
+persistent named projects + disk exports with chunked readback (M–L), browser-side proxy batches
+(M), and `readFileChunk` on the page API (S — bypasses the 256 MiB read cap for automation).
+
+### 5.3 AI/agent integrations — the SDK comparator
+
+`dcc-mcp/dcc-mcp-filmcraft` is the definitive comparator for our typed SDK (G8): 19 bounded tools
+on one owned document, `additionalProperties:false` schemas everywhere, single-flight execution
+with `BUSY` on reentrancy, optimistic concurrency (before/after `project.inspect` with a
+revision key — explicitly *not* atomic, because the page API has no compare-and-exchange),
+per-operation receipts that are never replayed on timeout, a SHA-256-pinned web ZIP served from
+loopback with COOP/COEP, and lifecycle-revocation tests that prove identity loss (origin/document
+/API object swapped) is irreversible. Its known pains are exactly our contract draft: no event
+stream (it polls `jobs.list`), no revision CAS, hidden-tab rAF stalls.
+
+Gaps these projects prove, mapped to the contract draft: events (P0.3), revision-checked `execute`
+with `expectedRevision` (new, adopted into the draft's open questions), `info({api:true})` (P0.2),
+enforced advertised import limits (P0.2), machine-readable per-command JSON schemas, per-bridge
+events, no-replay receipt semantics, and chunked artifact readback. Two harness ideas worth
+porting: AutoCut's `agent_contract.rs` — a runtime test asserting every control method, `ui.set`
+key and automation id agents rely on (this makes API drift a red build, exactly what our gate
+asserts informally); and dcc-mcp's pinned-ZIP loopback harness as a gate fixture.
